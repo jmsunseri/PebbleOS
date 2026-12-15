@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 Core Devices LLC
+# SPDX-License-Identifier: Apache-2.0
+
+compatible: solomon,ssd1681
+config: DISPLAY_SSD1681
+class: display
+define: PBL_DISPLAY_SSD1681_DEFINE
+header: pbl/drivers/display/ssd1681.h
+args:
+  - name: true
+  - parent: spi
+  - reg: 0
+  - prop: spi-max-frequency
+  - flags:
+      spi-cpha: PBL_SPI_CPHA
+      spi-cpol: PBL_SPI_CPOL
+  - gpio: dc
+  - gpio: reset
+  - gpio: busy
+  - prop: rotation
+    default: 0

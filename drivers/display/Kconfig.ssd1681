@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Core Devices LLC
+# SPDX-License-Identifier: Apache-2.0
+
+config DISPLAY_SSD1681
+    bool "Solomon SSD1681 e-paper"
+    default y
+    depends on DT_HAS_SOLOMON_SSD1681_ENABLED
+    select GPIO
+    select SPI
+    help
+      Support for the Solomon SSD1681 200x200 monochrome e-paper controller.
