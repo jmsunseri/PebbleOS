@@ -22,7 +22,9 @@
 // The page keeps its masthead + hero temp but drops the condition-phrase row
 // and the UV box (the description's alert line still carries UV), and the
 // today:tomorrow split moves up so the footer keeps its full row.
-#define WEATHER_APP_LAYOUT_RECT_SMALL (!PBL_ROUND && PBL_DISPLAY_HEIGHT < 200)
+// Hematite (200x200) is also a small rect for this layout: the sidebar page needs the full
+// 200x228 height.
+#define WEATHER_APP_LAYOUT_RECT_SMALL (!PBL_ROUND && PBL_DISPLAY_HEIGHT < 228)
 // Tall rect displays have a sidebar down the right edge in the day's condition colour, with the
 // today disc centred on its left edge. Round and small rect displays have none.
 #if PBL_RECT && !WEATHER_APP_LAYOUT_RECT_SMALL

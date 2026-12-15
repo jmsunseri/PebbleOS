@@ -18,6 +18,8 @@ config PLATFORM_FLINT
     bool "Flint"
 config PLATFORM_GABBRO
     bool "Gabbro"
+config PLATFORM_HEMATITE
+    bool "Hematite (Industrial Bytes IB-01)"
 endchoice
 
 # Before the symbols, so that a platform's defaults come first.

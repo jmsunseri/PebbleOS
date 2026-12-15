@@ -8,3 +8,4 @@ platforms:
   emery: qemu_pebble/m33
   flint: qemu_pebble/m4
   gabbro: qemu_pebble/m33
+  hematite: qemu_pebble/m33

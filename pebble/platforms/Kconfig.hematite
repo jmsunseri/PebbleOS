@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 Industrial Bytes
+# SPDX-License-Identifier: Apache-2.0
+
+if PLATFORM_HEMATITE
+
+config PLATFORM_NAME
+    default "hematite"
+
+config PLATFORM_DISPLAY_WIDTH
+    default 200
+
+config PLATFORM_DISPLAY_HEIGHT
+    default 200
+
+config PLATFORM_MICROPHONE
+    default y
+
+config PLATFORM_HEALTH
+    default y
+
+config PLATFORM_MAX_APP_MEMORY_SIZE
+    default 131072
+
+config PLATFORM_MAX_FONT_GLYPH_SIZE
+    default 512
+
+# RAM of an app and of its runtime. The segment holds a 4 KiB app stack.
+# Same app/runtime budget as Emery; verify against the final SF32 memory map.
+
+config APP_RAM_4X_SEGMENT_SIZE
+    default 135168
+
+config APP_RAM_4X_RUNTIME_SIZE
+    default 63488
+
+endif # PLATFORM_HEMATITE

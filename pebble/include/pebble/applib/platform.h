@@ -105,6 +105,10 @@ uint32_t platform_get_features(void);
 #define PBL_PLATFORM_TYPE_CURRENT PlatformTypeFlint
 #elifdef CONFIG_PLATFORM_GABBRO
 #define PBL_PLATFORM_TYPE_CURRENT PlatformTypeGabbro
+#elifdef CONFIG_PLATFORM_HEMATITE
+// Hematite is a 200x200 rectangular black-and-white platform. The system draws it as Flint
+// until a dedicated PlatformType is needed.
+#define PBL_PLATFORM_TYPE_CURRENT PlatformTypeFlint
 #elifdef CONFIG_PLATFORM_ROUND
 #define PBL_PLATFORM_TYPE_CURRENT PlatformTypeGabbro
 #elifdef CONFIG_PLATFORM_COLOR

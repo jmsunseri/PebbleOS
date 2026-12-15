@@ -212,6 +212,7 @@ config RESOURCES_BOARD
     default "qemu_emery" if (BOARD_NATIVE || BOARD_QEMU_PEBBLE) && PLATFORM_EMERY
     default "qemu_flint" if (BOARD_NATIVE || BOARD_QEMU_PEBBLE) && PLATFORM_FLINT
     default "qemu_gabbro" if (BOARD_NATIVE || BOARD_QEMU_PEBBLE) && PLATFORM_GABBRO
+    default "qemu_flint" if (BOARD_NATIVE || BOARD_QEMU_PEBBLE) && PLATFORM_HEMATITE
     help
       Board whose resource maps (pebble/resources/*/<board>/resource_map.json)
       the firmware uses, for boards that share another board's. Empty to
