@@ -332,12 +332,18 @@ static void prv_preset_menu_push(SettingsDisplayData *data) {
 }
 #endif // CONFIG_BACKLIGHT
 
-// Legacy App Mode Settings (Obelix only)
+// Legacy App Mode Settings
 /////////////////////////////
 #ifdef CONFIG_APP_SCALING
+#if PBL_COLOR
 static const char *s_legacy_app_mode_labels[] = {
   pbl_i18n_noop("Centered"), pbl_i18n_noop("Scaled (Nearest)"), pbl_i18n_noop("Scaled (Bilinear)")
 };
+#else
+static const char *s_legacy_app_mode_labels[] = {
+  pbl_i18n_noop("Uniform (Bars)"), pbl_i18n_noop("Fill Screen")
+};
+#endif
 
 static void prv_legacy_app_mode_menu_select(OptionMenu *option_menu, int selection, void *context) {
   shell_prefs_set_legacy_app_render_mode((LegacyAppRenderMode)selection);

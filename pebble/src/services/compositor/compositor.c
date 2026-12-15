@@ -808,6 +808,95 @@ static void prv_fill_row_black(GBitmap *bitmap, int16_t y, int16_t start_x, int1
 #endif
 }
 
+#if !PBL_COLOR && defined(CONFIG_APP_SCALING)
+static bool prv_mono_legacy_app_fill_mode(void) {
+#ifdef CONFIG_SHELL_PREFS
+  return shell_prefs_get_legacy_app_render_mode() != LegacyAppRenderMode_Bezel;
+#else
+  return true;
+#endif
+}
+
+// Monochrome platforms run legacy 2x apps nearest-neighbour scaled. The default fill mode stretches
+// the app over the whole display; the preference fallback keeps the aspect ratio with black bars.
+static void prv_mono_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_to_origin,
+                                        int16_t offset_y, const AppFrameFit *fit,
+                                        GBitmap *src_bitmap, GBitmap *dst_bitmap) {
+  const int16_t app_width = src_bitmap->bounds.size.w;
+  const int16_t app_height = src_bitmap->bounds.size.h;
+  const int16_t disp_width = dst_bitmap->bounds.size.w;
+  const int16_t disp_height = dst_bitmap->bounds.size.h;
+  const bool fill = prv_mono_legacy_app_fill_mode();
+  const GRect scale_to = fill ? (GRect){GPointZero, GSize(disp_width, disp_height)}
+                              : compositor_get_scaled_app_frame(src_bitmap->bounds.size);
+  const uint32_t scale_x = ((uint32_t)app_width << 16) / scale_to.size.w;
+  const uint32_t scale_y = ((uint32_t)app_height << 16) / scale_to.size.h;
+
+  for (int16_t dst_y = 0; dst_y < update_rect.size.h; dst_y++) {
+    const int16_t dst_y_offset = dst_y + update_rect.origin.y + offset_y;
+    if (dst_y_offset < 0 || dst_y_offset >= disp_height) {
+      continue;
+    }
+
+    int16_t dst_y_coord =
+        copy_relative_to_origin ? PBL_CLAMP(dst_y_offset, 0, disp_height - 1) : dst_y;
+    dst_y_coord -= scale_to.origin.y;
+    if (dst_y_coord < 0 || dst_y_coord >= scale_to.size.h) {
+      prv_fill_row_black(dst_bitmap, dst_y_offset, update_rect.origin.x,
+                         update_rect.origin.x + update_rect.size.w);
+      continue;
+    }
+
+    const uint32_t src_y_fixed = (uint32_t)dst_y_coord * scale_y;
+    const int16_t src_y = src_y_fixed >> 16;
+    if (src_y < 0 || src_y >= app_height) {
+      continue;
+    }
+
+    const GBitmapDataRowInfo dst_row_info = gbitmap_get_data_row_info(dst_bitmap, dst_y_offset);
+    const GBitmapDataRowInfo src_row_info = gbitmap_get_data_row_info(src_bitmap, src_y);
+
+    const int16_t x_start = PBL_MAX(update_rect.origin.x, dst_row_info.min_x);
+    const int16_t x_end =
+        PBL_MIN(update_rect.origin.x + update_rect.size.w, dst_row_info.max_x + 1);
+    const int16_t x_coord_bias =
+        copy_relative_to_origin ? scale_to.origin.x : (update_rect.origin.x + scale_to.origin.x);
+    const int16_t x_scale_start = PBL_MAX(x_start, x_coord_bias);
+    const int16_t x_scale_end = PBL_MIN(x_end, (int16_t)(x_coord_bias + scale_to.size.w));
+    if (x_scale_start >= x_scale_end) {
+      if (x_start < x_end) {
+        prv_fill_row_black(dst_bitmap, dst_y_offset, x_start, x_end);
+      }
+      continue;
+    }
+
+    if (x_start < x_scale_start) {
+      prv_fill_row_black(dst_bitmap, dst_y_offset, x_start, x_scale_start);
+    }
+    if (x_scale_end < x_end) {
+      prv_fill_row_black(dst_bitmap, dst_y_offset, x_scale_end, x_end);
+    }
+
+    uint8_t *dst_line = dst_row_info.data;
+    const uint8_t *src_line = src_row_info.data;
+    uint32_t src_x_fixed = (uint32_t)(x_scale_start - x_coord_bias) * scale_x;
+
+    for (int16_t x = x_scale_start; x < x_scale_end; x++, src_x_fixed += scale_x) {
+      const int16_t src_x = src_x_fixed >> 16;
+      const bool white = (src_x >= src_row_info.min_x && src_x <= src_row_info.max_x) &&
+                         (((src_line[src_x >> 3] >> (src_x & 7)) & 1U) != 0U);
+      const uint8_t mask = (uint8_t)(1U << (x & 7));
+
+      if (white) {
+        dst_line[x >> 3] |= mask;
+      } else {
+        dst_line[x >> 3] &= (uint8_t)~mask;
+      }
+    }
+  }
+}
+#endif
+
 #if PBL_COLOR && defined(CONFIG_APP_SCALING) && defined(CONFIG_SHELL_PREFS)
 static inline uint32_t prv_unpack_rgb222(uint8_t pixel) {
   // Unpack 2-bit R, G, B channels into 10-bit lanes: [R:20..21][G:10..11][B:0..1].
@@ -845,7 +934,12 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
   const int16_t app_width = src_bitmap.bounds.size.w;
   const int16_t app_height = src_bitmap.bounds.size.h;
 
-#if PBL_COLOR && defined(CONFIG_APP_SCALING) && defined(CONFIG_SHELL_PREFS)
+#if defined(CONFIG_APP_SCALING) && (!PBL_COLOR || defined(CONFIG_SHELL_PREFS))
+#if !PBL_COLOR
+  prv_mono_scaled_app_fb_copy(update_rect, copy_relative_to_origin, offset_y, fit, &src_bitmap,
+                              &dst_bitmap);
+  return;
+#else
   const int16_t disp_width = dst_bitmap.bounds.size.w;
   const int16_t disp_height = dst_bitmap.bounds.size.h;
   // Check if we should use scaling mode for legacy apps
@@ -1061,6 +1155,7 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
                                 GCompOpAssign, GColorWhite);
     }
   } else
+#endif
 #endif
   {
     // Bezel mode: centered in a black bezel. The app is as wide or as high as the display when
