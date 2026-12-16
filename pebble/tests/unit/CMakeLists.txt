@@ -18,9 +18,10 @@ list(PREPEND PBL_TEST_INCLUDES_TAIL
   ${root}
 )
 list(APPEND PBL_TEST_INCLUDES_TAIL
-  pebble/src/subsys/graphics/draw
+  pebble/subsys/graphics/draw
   pebble/include
   pebble/src
+  pebble
   ${CMAKE_BINARY_DIR}/pebble/services/protobuf_log/proto
   third_party/nanopb/nanopb
   third_party/tinymt/TinyMT/tinymt
@@ -71,13 +72,14 @@ list(APPEND PBL_TEST_DEFINES
   CONFIG_SERVICE_WEATHER=1
   CONFIG_BOOT_PBLBOOT=1
   CONFIG_BACKLIGHT_STANDARD_INTENSITY=50
+  CONFIG_BACKLIGHT_BATTERY_SAVER_INTENSITY=10
   CONFIG_APP_THREAD_PRIO=2
   CONFIG_WORKER_THREAD_PRIO=1
   CONFIG_SERVICE_BOOT_SPLASH_THREAD_STACK_SIZE=2048
   CONFIG_SERVICE_BOOT_SPLASH_THREAD_PRIO=3
   CONFIG_SERVICE_EVENTED_TIMER_MAX_PER_PROCESS=128
   CONFIG_SERVICE_VIBE_PATTERN_MAX_STEPS=256
-  CONFIG_SERVICE_EVENT_SERVICE_MAX_PLUGIN_SERVICES=64
+  CONFIG_SERVICE_PLUGIN_SERVICE_MAX_SERVICES=64
   CONFIG_SERVICE_COMPOSITOR_PARTIAL_FRAMES=1
 )
 list(APPEND PBL_TEST_STUB_DIRS ${root}/support/stubs/default)
@@ -315,26 +317,30 @@ add_subdirectory(core)
 add_subdirectory(graphics)
 add_subdirectory(mfg)
 add_subdirectory(pebble_actions)
+add_subdirectory(samsa)
+add_subdirectory(process_state)
 add_subdirectory(services)
 add_subdirectory(shell)
+add_subdirectory(syscall)
+add_subdirectory(system)
 add_subdirectory(ui)
 
 pebble_unit_test(test_pebble_asserts
   MODULES rand
   SOURCES
-    pebble/src/subsys/graphics/draw/gtypes.c
+    pebble/subsys/graphics/draw/gtypes.c
 )
 
 pebble_unit_test(test_codepoint
   SOURCES
-    pebble/src/subsys/graphics/fonts/codepoint.c
+    pebble/subsys/graphics/fonts/codepoint.c
 )
 
 pebble_unit_test(test_char_iterator
   MODULES text
   SOURCES
     pebble/src/applib/graphics/framebuffer.c
-    pebble/src/subsys/graphics/draw/gtypes.c
+    pebble/subsys/graphics/draw/gtypes.c
     pebble/tests/unit/support/fakes/fake_gbitmap_png.c
 )
 
@@ -342,7 +348,7 @@ pebble_unit_test(test_word_iterator
   MODULES text
   SOURCES
     pebble/src/applib/graphics/framebuffer.c
-    pebble/src/subsys/graphics/draw/gtypes.c
+    pebble/subsys/graphics/draw/gtypes.c
     pebble/tests/unit/support/fakes/fake_gbitmap_png.c
 )
 
@@ -358,7 +364,7 @@ pebble_unit_test(test_line_layout
   MODULES text
   SOURCES
     pebble/src/applib/graphics/framebuffer.c
-    pebble/src/subsys/graphics/draw/gtypes.c
+    pebble/subsys/graphics/draw/gtypes.c
     pebble/tests/unit/support/fakes/fake_gbitmap_png.c
 )
 
@@ -458,6 +464,12 @@ pebble_unit_test(test_process_manager
     pebble/src/process_management/process_manager.c
 )
 
+pebble_unit_test(test_app_worker
+  SOURCES
+    pebble/src/process_management/app_worker.c
+  DEFINES UNITTEST_WITH_SYSCALL_PRIVILEGES=1
+)
+
 pebble_unit_test(test_syscall_define
   DEFINES UNITTEST_WITH_SYSCALL_PRIVILEGES=1
 )
@@ -507,8 +519,8 @@ pebble_unit_test(test_text_layout_8_bit
   MODULES graphics text
   SOURCES
     pebble/src/applib/graphics/8_bit/framebuffer.c
-    pebble/src/subsys/graphics/draw/gtransform.c
-    pebble/src/subsys/graphics/draw/8_bit/bitblt_private.c
+    pebble/subsys/graphics/draw/gtransform.c
+    pebble/subsys/graphics/draw/8_bit/bitblt_private.c
     pebble/tests/unit/support/fakes/fake_gbitmap_png.c
   PLATFORMS emery
   DEFINES USE_DISPLAY_PERIMETER_ON_FONT_LAYOUT=1
@@ -518,12 +530,6 @@ pebble_unit_test(test_getting_started_button_combo
   SOURCES
     pebble/src/apps/prf/recovery_first_use/getting_started_button_combo.c
   DEFINES CONFIG_MFG_MODE
-)
-
-pebble_unit_test(test_event_syscalls
-  SOURCES
-    pebble/src/syscall/event_syscalls.c
-  DEFINES UNITTEST_WITH_SYSCALL_PRIVILEGES=1
 )
 
 pebble_unit_test(test_qemu_serial

@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <errno.h>
 #include <string.h>
 
 #include <pbl/kernel/assert.h>
@@ -11,10 +12,12 @@
 #include <pbl/util/list.h>
 
 #include <pebble/applib/app_message/app_message_internal.h>
+#include <pebble/applib/app_outbox.h>
+#include <pebble/core/main_queue.h>
 #include <pebble/process_management/process_manager.h>
 #include <pebble/services/app_message/app_message_sender.h>
 #include <pebble/services/app_outbox_service.h>
-#include <pebble/syscall/syscall.h>
+#include <pebble/syscalls.h>
 
 PBL_LOG_MODULE_DEFINE(service_app_outbox_service, CONFIG_SERVICE_APP_OUTBOX_SERVICE_LOG_LEVEL);
 
@@ -63,9 +66,6 @@ static const AppOutboxSenderDef s_app_outbox_sender_defs[] = {
 #endif
 };
 
-////////////////////////////////////////////////////////////////////////////////////////////////////
-// Syscalls
-
 static const AppOutboxSenderDef *prv_find_def_and_tag_by_handler(AppOutboxSentHandler sent_handler,
                                                                  AppOutboxServiceTag *tag_out) {
   for (AppOutboxServiceTag tag = 0; tag < NumAppOutboxServiceTag; ++tag) {
@@ -82,25 +82,24 @@ static const AppOutboxSenderDef *prv_find_def_and_tag_by_handler(AppOutboxSentHa
   return nullptr;
 }
 
-static void app_outbox_service_send(const uint8_t *data, size_t length,
-                                    AppOutboxSentHandler sent_handler, void *cb_ctx);
+////////////////////////////////////////////////////////////////////////////////////////////////////
+// Syscalls
 
 PBL_SYSCALL(void, sys_app_outbox_send, (IN_BUF, const uint8_t *, data, length),
             (VAL, size_t, length), (VAL, AppOutboxSentHandler, sent_handler),
             (VAL, void *, cb_ctx)) {
-  const AppOutboxSenderDef *def = prv_find_def_and_tag_by_handler(sent_handler, nullptr);
-  if (!def) {
-    PBL_LOG_ERR("AppOutbox sent_handler not allowed <%p>", sent_handler);
+  if (app_outbox_service_send(data, length, sent_handler, cb_ctx) < 0) {
     pbl_syscall_fail();
   }
+}
 
-  const size_t max_length = def->max_length;
-  if (length > max_length) {
-    PBL_LOG_ERR("AppOutbox max_length exceeded %" PRIu32 " vs %" PRIu32, (uint32_t)length,
-                (uint32_t)max_length);
+PBL_SYSCALL(bool, sys_app_outbox_take_sent, (VAL, void *, token),
+            (OUT, AppOutboxSentHandler *, sent_handler), (OUT, void **, cb_ctx),
+            (OUT, AppOutboxStatus *, status)) {
+  if (from_user && pebble_task_get_current() != PebbleTask_App) {
     pbl_syscall_fail();
   }
-  app_outbox_service_send(data, length, sent_handler, cb_ctx);
+  return app_outbox_service_take_sent(token, sent_handler, cb_ctx, status);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -127,34 +126,104 @@ static AppOutboxConsumer *prv_consumer_for_tag(AppOutboxServiceTag tag) {
   return consumer;
 }
 
+//! Result of a message, waiting for the app to take it
+struct prv_sent {
+  ListNode node;
+  AppOutboxSentHandler sent_handler;
+  void *cb_ctx;
+  AppOutboxStatus status;
+};
+
+static ListNode *s_sent;
+
+// Results come from a pool, so reporting one takes no heap and an app that leaves them untaken
+// runs out of them.
+#define SENT_POOL_SIZE 8
+static struct prv_sent s_sent_pool[SENT_POOL_SIZE];
+static bool s_sent_pool_used[SENT_POOL_SIZE];
+
+static struct prv_sent *prv_sent_alloc(void) {
+  for (int i = 0; i < SENT_POOL_SIZE; i++) {
+    if (!s_sent_pool_used[i]) {
+      s_sent_pool_used[i] = true;
+      return &s_sent_pool[i];
+    }
+  }
+  return nullptr;
+}
+
+static void prv_sent_free(struct prv_sent *sent) {
+  s_sent_pool_used[sent - s_sent_pool] = false;
+}
+
+static bool prv_sent_filter(ListNode *node, void *data) {
+  return node == data;
+}
+
 static void prv_schedule_sent_handler(AppOutboxSentHandler sent_handler, void *cb_ctx,
                                       AppOutboxStatus status) {
   if (!sent_handler) {
     return;
   }
-  PebbleEvent event = {
-    .type = PEBBLE_APP_OUTBOX_SENT_EVENT,
-    .app_outbox_sent = {
-      .sent_handler = sent_handler,
-      .cb_ctx = cb_ctx,
-      .status = status,
-    },
+  struct prv_sent *sent = prv_sent_alloc();
+  if (!sent) {
+    // As with a full queue, the app is not handling what it is sent
+    PBL_LOG_WRN("Dropped an outbox result, closing the app");
+    process_manager_put_kill_process_event(PebbleTask_App, false);
+    return;
+  }
+  *sent = (struct prv_sent){
+    .sent_handler = sent_handler,
+    .cb_ctx = cb_ctx,
+    .status = status,
   };
-  process_manager_send_event_to_process(PebbleTask_App, &event);
+  s_sent = list_prepend(s_sent, &sent->node);
+  process_manager_call(PebbleTask_App, app_outbox__sent, sent);
 }
 
-//! @note This executes on App Task
-static void prv_schedule_consumer_message_handler(AppOutboxConsumer *consumer,
-                                                  AppOutboxMessage *message) {
-  void (*callback)(void *) = (typeof(callback))consumer->message_handler;
-  PebbleEvent event = {
-    .type = PEBBLE_APP_OUTBOX_MSG_EVENT,
-    .app_outbox_msg = {
-      .callback = callback,
-      .data = message,
-    },
-  };
-  sys_send_pebble_event_to_kernel(&event);
+bool app_outbox_service_take_sent(void *token, AppOutboxSentHandler *sent_handler, void **cb_ctx,
+                                  AppOutboxStatus *status) {
+  bool found = false;
+  prv_lock();
+  {
+    ListNode *node = list_find(s_sent, prv_sent_filter, token);
+    if (node != nullptr) {
+      struct prv_sent *sent = (struct prv_sent *)node;
+      *sent_handler = sent->sent_handler;
+      *cb_ctx = sent->cb_ctx;
+      *status = sent->status;
+      list_remove(node, &s_sent, nullptr);
+      prv_sent_free(sent);
+      found = true;
+    }
+  }
+  prv_unlock();
+  return found;
+}
+
+//! @note This executes on Main. The message is looked up first: it is freed if it was cancelled
+//! before this ran.
+static void prv_hand_to_consumer(void *data) {
+  AppOutboxMessage *message = data;
+  AppOutboxMessageHandler message_handler = nullptr;
+  prv_lock();
+  for (AppOutboxServiceTag tag = 0; tag < NumAppOutboxServiceTag; ++tag) {
+    const AppOutboxConsumer *consumer = &s_app_outbox_consumer[tag];
+    if (list_contains((ListNode *)consumer->head, data) && !message->with_consumer) {
+      message->with_consumer = true;
+      message_handler = consumer->message_handler;
+    }
+  }
+  prv_unlock();
+  if (message_handler) {
+    message_handler(message);
+  }
+}
+
+//! @note This executes on App Task, in sys_app_outbox_send(). The call is dropped if the app's
+//! queue is reset first, the message is then freed with the app's other pending messages.
+static void prv_schedule_consumer_message_handler(AppOutboxMessage *message) {
+  main_queue_call_from_process(prv_hand_to_consumer, message);
 }
 
 static uint32_t prv_num_pending_messages(const AppOutboxConsumer *consumer) {
@@ -182,8 +251,10 @@ void prv_cleanup_pending_messages(AppOutboxConsumer *consumer, bool should_call_
 
     AppOutboxMessage *next = (AppOutboxMessage *)message->node.next;
     message->node = (ListNode){};
-    // Don't free it, it's the responsibility of the consumer to eventually call
-    // app_outbox_service_consume_message(), which will free the message!
+    // A consumer that got the message frees it with app_outbox_service_consume_message()
+    if (!message->with_consumer) {
+      pbl_free(message);
+    }
     message = next;
   }
 }
@@ -215,14 +286,23 @@ void app_outbox_service_unregister(AppOutboxServiceTag service_tag) {
 }
 
 //! @note This executes on App Task
-//! Should only get called through the syscall, sys_app_outbox_send
-static void app_outbox_service_send(const uint8_t *data, size_t length,
-                                    AppOutboxSentHandler sent_handler, void *cb_ctx) {
+int app_outbox_service_send(const uint8_t *data, size_t length, AppOutboxSentHandler sent_handler,
+                            void *cb_ctx) {
+  AppOutboxServiceTag tag;
+  const AppOutboxSenderDef *def = prv_find_def_and_tag_by_handler(sent_handler, &tag);
+  if (!def) {
+    PBL_LOG_ERR("AppOutbox sent_handler not allowed <%p>", sent_handler);
+    return -EPERM;
+  }
+  if (length > def->max_length) {
+    PBL_LOG_ERR("AppOutbox max_length exceeded %" PRIu32 " vs %" PRIu32, (uint32_t)length,
+                (uint32_t)def->max_length);
+    return -EMSGSIZE;
+  }
+
   AppOutboxStatus status = AppOutboxStatusSuccess;
   prv_lock();
   {
-    AppOutboxServiceTag tag;
-    const AppOutboxSenderDef *def = prv_find_def_and_tag_by_handler(sent_handler, &tag);
     AppOutboxConsumer *consumer = prv_consumer_for_tag(tag);
     if (!consumer) {
       status = AppOutboxStatusConsumerDoesNotExist;
@@ -252,13 +332,14 @@ static void app_outbox_service_send(const uint8_t *data, size_t length,
     consumer->head =
         (AppOutboxMessage *)list_prepend((ListNode *)consumer->head, (ListNode *)message);
 
-    prv_schedule_consumer_message_handler(consumer, message);
+    prv_schedule_consumer_message_handler(message);
   }
 finally:
   if (AppOutboxStatusSuccess != status) {
     prv_schedule_sent_handler(sent_handler, cb_ctx, status);
   }
   prv_unlock();
+  return 0;
 }
 
 bool app_outbox_service_is_message_cancelled(AppOutboxMessage *message) {
@@ -299,20 +380,16 @@ finally:
 
 void app_outbox_service_cleanup_all_pending_messages(void) {
   prv_lock();
+  while (s_sent != nullptr) {
+    ListNode *node = s_sent;
+    list_remove(node, &s_sent, nullptr);
+    prv_sent_free((struct prv_sent *)node);
+  }
   for (AppOutboxServiceTag tag = 0; tag < NumAppOutboxServiceTag; ++tag) {
     AppOutboxConsumer *consumer = &s_app_outbox_consumer[tag];
     prv_cleanup_pending_messages(consumer, false /* should_call_sent_handler */);
   }
   prv_unlock();
-}
-
-void app_outbox_service_cleanup_event(PebbleEvent *event) {
-  if (event->type != PEBBLE_APP_OUTBOX_MSG_EVENT) {
-    return;
-  }
-  // Call consume directly to clean up the message, it's not valid anyway:
-  app_outbox_service_consume_message((AppOutboxMessage *)event->app_outbox_msg.data,
-                                     AppOutboxStatusSuccess /* ignored */);
 }
 
 void app_outbox_service_init(void) {

@@ -1117,6 +1117,19 @@ class Generator:
             )
         return used
 
+    def _has_interrupt(self, dev, key):
+        if isinstance(key, str):
+            names = (
+                dev.node.strings("interrupt-names")
+                if dev.node.has("interrupt-names")
+                else []
+            )
+            if key not in names:
+                return False
+            key = names.index(key)
+        entries = self._interrupt_entries(dev)
+        return key < len(entries) and entries[key] is not None
+
     def _interrupt(self, dev, key, kind):
         index = self._index(dev, key, "interrupt-names")
         entries = self._interrupt_entries(dev)
@@ -1543,7 +1556,14 @@ class Generator:
         if kind == "string":
             if not node.has(key):
                 return None
-            value = node.string(key)
+            if "index" in arg:
+                # An entry of a string list, as the name of the first interrupt
+                values = node.strings(key)
+                if arg["index"] >= len(values):
+                    return None
+                value = values[arg["index"]]
+            else:
+                value = node.string(key)
             if "values" not in arg:
                 return f'"{value}"'
             # An enumerated string property, as C
@@ -1554,6 +1574,9 @@ class Generator:
             return c_value(arg["values"][value])
         if kind == "irq":
             if not (node.has("interrupts") or node.has("interrupts-extended")):
+                return None
+            # An interrupt a node may lack, as the second pin of a part with one wired
+            if self._may_lack(arg) and not self._has_interrupt(src, key):
                 return None
             return self._interrupt(src, key, arg.get("as", "irq"))
         if kind == "irqs":

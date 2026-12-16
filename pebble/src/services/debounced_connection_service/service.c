@@ -39,13 +39,14 @@ typedef enum {
 static struct pbl_wallclock_work s_debounce_timers[NumConnectionsToDebounce];
 static bool s_debounced_state_is_connected[NumConnectionsToDebounce];
 
+PBL_WIRE_USER_CHANNEL_DEFINE(debounced_connection_chan);
+
 static void prv_put_debounced_connection_event(DebounceConnection conn_id) {
-  PebbleEvent event = {
-    .type = PEBBLE_BT_CONNECTION_DEBOUNCED_EVENT,
-    .bluetooth.comm_session_event.is_open = s_debounced_state_is_connected[conn_id],
-    .bluetooth.comm_session_event.is_system = (conn_id == MobileAppDebounce),
+  const PebbleCommSessionEvent event = {
+    .is_open = s_debounced_state_is_connected[conn_id],
+    .is_system = (conn_id == MobileAppDebounce),
   };
-  event_put(&event);
+  pbl_wire_publish(&debounced_connection_chan, comm_session_event_pack(event));
 }
 
 static void prv_handle_disconnection_debounced(struct pbl_work *work) {
@@ -79,12 +80,20 @@ void debounced_connection_service_init(void) {
   s_debounced_state_is_connected[PebbleKitDebounce] = (app_session_get_current() != nullptr);
 }
 
-PBL_SYSCALL(bool, sys_mobile_app_is_connected_debounced) {
+bool debounced_connection_service_mobile_app_is_connected(void) {
   return s_debounced_state_is_connected[MobileAppDebounce];
 }
 
-PBL_SYSCALL(bool, sys_pebblekit_is_connected_debounced) {
+PBL_SYSCALL(bool, sys_mobile_app_is_connected_debounced) {
+  return debounced_connection_service_mobile_app_is_connected();
+}
+
+bool debounced_connection_service_pebblekit_is_connected(void) {
   return s_debounced_state_is_connected[PebbleKitDebounce];
+}
+
+PBL_SYSCALL(bool, sys_pebblekit_is_connected_debounced) {
+  return debounced_connection_service_pebblekit_is_connected();
 }
 
 #define DISCONNECT_HIDE_DURATION_SECS 25

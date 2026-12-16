@@ -21,8 +21,8 @@
 #include <nimble/nimble_port_pbl.h>
 #include <pebble/boot/bootbit.h>
 #include <pebble/core/event_loop.h>
-#include <pebble/core/events.h>
 #include <pebble/core/input_buttons.h>
+#include <pebble/core/main_queue.h>
 #include <pebble/core/pebble_tasks.h>
 #include <pebble/core/system_applib_state.h>
 #include <pebble/core/task_init.h>
@@ -165,7 +165,7 @@ int main(void) {
 
   prv_sys_workq_init();
 
-  events_init();
+  main_queue_init();
 
   // After the timer service, which the display may use
   boot_splash_start();
@@ -222,7 +222,7 @@ int main(void) {
 #if NIMBLE_CFG_CONTROLLER
   pebble_task_register(PebbleTask_BTController, nimble_port_pbl_ll_thread());
 #endif
-#if defined(CONFIG_NIMBLE_HCI_SF32LB) || defined(CONFIG_NIMBLE_HCI_UART)
+#if defined(CONFIG_NIMBLE_HCI_DRIVER)
   pebble_task_register(PebbleTask_BTHCI, nimble_port_pbl_hci_thread());
 #endif
 

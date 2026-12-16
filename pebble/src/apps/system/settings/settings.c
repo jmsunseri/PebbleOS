@@ -9,9 +9,7 @@
 
 #include <pebble/applib/app.h>
 #include <pebble/applib/app_malloc.h>
-#include <pebble/applib/event_service_client.h>
 #include <pebble/apps/system/settings/menu.h>
-#include <pebble/core/events.h>
 #include <pebble/shell/normal/app_idle_timeout.h>
 #include <pebble/shell/prefs.h>
 #include <pebble/ui/app_window_stack.h>
@@ -53,10 +51,10 @@ typedef struct {
 #ifdef CONFIG_SETTINGS_ICONS
   GBitmap *icons[SettingsMenuItem_Count];
 #endif
-  EventServiceInfo pref_change_event_info; //!< Subscription for pref change notifications
+  struct pbl_wire_subscriber pref_change_subscriber; //!< Follows pref changes
 } SettingsAppData;
 
-static void prv_pref_change_handler(PebbleEvent *event, void *context) {
+static void prv_pref_change_handler(void *key, void *context) {
   SettingsAppData *data = context;
   // Reload the menu when any pref changes: cell heights are cached by the menu
   // layer and can change with the preferred content size. Re-anchor the
@@ -163,18 +161,18 @@ static void prv_window_load(Window *window) {
 
   layer_add_child(&data->window.layer, menu_layer_get_layer(menu_layer));
 
-  data->pref_change_event_info = (EventServiceInfo){
-    .type = PEBBLE_PREF_CHANGE_EVENT,
-    .handler = prv_pref_change_handler,
+  data->pref_change_subscriber = (struct pbl_wire_subscriber){
+    .chan = &prefs_chan,
+    .fn = prv_pref_change_handler,
     .context = data,
   };
-  event_service_client_subscribe(&data->pref_change_event_info);
+  pbl_wire_subscribe(&data->pref_change_subscriber);
 }
 
 static void prv_window_unload(Window *window) {
   SettingsAppData *data = window_get_user_data(window);
 
-  event_service_client_unsubscribe(&data->pref_change_event_info);
+  pbl_wire_unsubscribe(&data->pref_change_subscriber);
 
 #ifdef CONFIG_SETTINGS_ICONS
   // Free icons

@@ -46,10 +46,6 @@ if(CONFIG_APP_SDK)
   set(PBL_FIRMWARE_SOURCES ${PBL_PEBBLE_AUTO_C})
 endif()
 
-# The syscalls that still check their arguments by hand; the firmware link
-# is checked against them. See docs/sdk/exporting.md.
-set(PBL_LEGACY_SYSCALLS ${CMAKE_CURRENT_SOURCE_DIR}/src/syscall/legacy_syscalls.txt)
-
 # Samsa runs the apps built against the SDK generated above.
 if(CONFIG_SAMSA)
   add_subdirectory(${PBL_BASE}/third_party/samsa ${CMAKE_BINARY_DIR}/third_party/samsa)
@@ -78,8 +74,6 @@ set(dirs
   process_management
   process_state
   resource
-  subsys
-  syscall
   system
   ui
   apps/core
@@ -92,6 +86,7 @@ endif()
 foreach(dir ${dirs})
   add_subdirectory(src/${dir} ${pebble_bin}/${dir})
 endforeach()
+add_subdirectory(subsys ${pebble_bin}/subsys)
 
 file(GLOB sources CONFIGURE_DEPENDS src/*.c)
 target_sources(app PRIVATE ${sources})

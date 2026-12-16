@@ -17,7 +17,6 @@ pebble_unit_test(test_calendar
     pebble/src/services/timeline/calendar.c
     pebble/src/services/timeline/event.c
     pebble/src/services/timeline/timeline.c
-    pebble/tests/unit/support/fakes/fake_events.c
     tests/unit/support/fakes/fake_rtc.c
     pebble/tests/unit/support/fakes/fake_tz_storage.c
     pebble/tests/unit/support/fakes/fake_settings.c
@@ -31,7 +30,6 @@ pebble_unit_test(test_timeline_peek_event
     pebble/src/services/timeline/event.c
     pebble/src/services/timeline/peek.c
     pebble/src/services/timeline/timeline.c
-    pebble/tests/unit/support/fakes/fake_events.c
     tests/unit/support/fakes/fake_rtc.c
     pebble/tests/unit/support/fakes/fake_tz_storage.c
     pebble/tests/unit/support/fakes/fake_settings.c
@@ -69,6 +67,7 @@ pebble_unit_test(test_alarm_layout
     pebble/src/services/timeline/attribute.c
     kernel/timezone.c
     pebble/src/services/clock/time.c
+    pebble/tests/unit/support/fakes/fake_wire.c
   PLATFORMS emery gabbro
   DEFINES CAPABILITY_HAS_HEALTH_TRACKING=0
 )
@@ -76,22 +75,22 @@ pebble_unit_test(test_alarm_layout
 pebble_unit_test(test_timeline_layouts
   MODULES resources graphics_bitdepth gdraw text_render png menu_layer time text_layer
   SOURCES
-    pebble/src/subsys/graphics/draw/gtransform.c
-    pebble/src/subsys/graphics/text/resources.c
+    pebble/subsys/graphics/draw/gtransform.c
+    pebble/subsys/graphics/text/resources.c
     pebble/src/ui/action_button.c
-    pebble/src/subsys/graphics/animation/interpolate.c
-    pebble/src/subsys/graphics/ui/content_indicator.c
+    pebble/subsys/graphics/animation/interpolate.c
+    pebble/subsys/graphics/ui/content_indicator.c
     pebble/src/ui/kino/layer.c
     pebble/src/ui/kino/player.c
     pebble/src/ui/kino/reel/transform.c
     pebble/src/ui/kino/reel_custom.c
-    pebble/src/subsys/graphics/ui/layer.c
-    pebble/src/subsys/graphics/ui/menu_layer_system_cells.c
-    pebble/src/subsys/graphics/ui/menu_text_scroll.c
-    pebble/src/subsys/graphics/ui/shadows.c
-    pebble/src/subsys/graphics/ui/status_bar_layer.c
+    pebble/subsys/graphics/ui/layer.c
+    pebble/subsys/graphics/ui/menu_layer_system_cells.c
+    pebble/subsys/graphics/ui/menu_text_scroll.c
+    pebble/subsys/graphics/ui/shadows.c
+    pebble/subsys/graphics/ui/status_bar_layer.c
     pebble/src/applib/ui/ui_metrics.c
-    pebble/src/subsys/graphics/ui/window.c
+    pebble/subsys/graphics/ui/window.c
     pebble/src/apps/system/timeline/text_node.c
     subsys/logging/hexdump.c
     pebble/tests/unit/support/fakes/fake_clock.c
@@ -129,14 +128,14 @@ pebble_unit_test(test_timeline_layouts
 pebble_unit_test(test_swap_layer_touch
   MODULES gtypes
   SOURCES
-    pebble/src/subsys/graphics/ui/layer.c
-    pebble/src/subsys/graphics/ui/recognizer/recognizer.c
-    pebble/src/subsys/graphics/ui/recognizer/manager.c
-    pebble/src/subsys/graphics/ui/recognizer/tap.c
-    pebble/src/subsys/graphics/ui/recognizer/pan.c
-    pebble/src/subsys/graphics/ui/recognizer/swipe.c
-    pebble/src/subsys/graphics/ui/recognizer/velocity.c
-    pebble/src/subsys/graphics/ui/recognizer/touch_nav.c
+    pebble/subsys/graphics/ui/layer.c
+    pebble/subsys/graphics/ui/recognizer/recognizer.c
+    pebble/subsys/graphics/ui/recognizer/manager.c
+    pebble/subsys/graphics/ui/recognizer/tap.c
+    pebble/subsys/graphics/ui/recognizer/pan.c
+    pebble/subsys/graphics/ui/recognizer/swipe.c
+    pebble/subsys/graphics/ui/recognizer/velocity.c
+    pebble/subsys/graphics/ui/recognizer/touch_nav.c
     pebble/src/services/timeline/swap_layer.c
     pebble/tests/unit/support/fakes/fake_animation.c
     tests/unit/support/fakes/fake_rtc.c

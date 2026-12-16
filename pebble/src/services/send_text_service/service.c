@@ -1,9 +1,8 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-#include <pebble/applib/event_service_client.h>
-#include <pebble/core/events.h>
 #include <pebble/services/app_session.h>
+#include <pebble/services/blob_db/api.h>
 #include <pebble/services/blob_db/ios_notif_pref_db.h>
 #include <pebble/services/notifications/notification_constants.h>
 #include <pebble/services/send_text_service.h>
@@ -24,15 +23,24 @@ static bool prv_has_send_text_reply_action(void) {
   return has_reply_action;
 }
 
-static void prv_blobdb_event_handler(PebbleEvent *event, void *context) {
-  const PebbleBlobDBEvent *blobdb_event = &event->blob_db;
+static void prv_blobdb_event_handler(void *data, void *context) {
+  struct blob_db_change change;
+  if (!blob_db_get_change(data, &change)) {
+    return;
+  }
+  const PebbleBlobDBEvent *blobdb_event = &change.event;
+  if (change.lost) {
+    s_has_send_text_reply_action = prv_has_send_text_reply_action();
+    return;
+  }
   if (blobdb_event->db_id != BlobDBIdiOSNotifPref) {
     return;
   }
 
   if (blobdb_event->type != BlobDBEventTypeFlush &&
-      memcmp(blobdb_event->key, (uint8_t *)SEND_TEXT_NOTIF_PREF_KEY,
-             strlen(SEND_TEXT_NOTIF_PREF_KEY))) {
+      (blobdb_event->key_len < (int)strlen(SEND_TEXT_NOTIF_PREF_KEY) ||
+       memcmp(blobdb_event->key, (uint8_t *)SEND_TEXT_NOTIF_PREF_KEY,
+              strlen(SEND_TEXT_NOTIF_PREF_KEY)))) {
     return;
   }
 
@@ -45,11 +53,11 @@ void send_text_service_init(void) {
   ;
 
   // Register for updates
-  static EventServiceInfo s_blobdb_event_info = {
-    .type = PEBBLE_BLOBDB_EVENT,
-    .handler = prv_blobdb_event_handler,
+  static struct pbl_wire_subscriber s_blob_db_subscriber = {
+    .chan = &blob_db_chan,
+    .fn = prv_blobdb_event_handler,
   };
-  event_service_client_subscribe(&s_blobdb_event_info);
+  pbl_wire_subscribe(&s_blob_db_subscriber);
 }
 
 bool send_text_service_is_send_text_supported(void) {

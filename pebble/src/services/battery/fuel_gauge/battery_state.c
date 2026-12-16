@@ -15,7 +15,6 @@
 #include <pbl/logging/logging.h>
 #include <pbl/util/ratio.h>
 
-#include <pebble/core/events.h>
 #include <pebble/services/battery/battery_charger.h>
 #include <pebble/services/battery/battery_state.h>
 
@@ -421,15 +420,7 @@ static bool prv_charger_online(void) {
   return online;
 }
 
-static void prv_battery_state_put_change_event(PreciseBatteryChargeState state) {
-  PebbleEvent e = {
-    .type = PEBBLE_BATTERY_STATE_CHANGE_EVENT,
-    .battery_state = {
-      .new_state = state,
-    },
-  };
-  event_put(&e);
-}
+PBL_WIRE_USER_CHANNEL_DEFINE(battery_state_chan);
 
 static void prv_update_state(void *force_update) {
   enum pbl_charger_status chg_status;
@@ -531,11 +522,12 @@ static void prv_update_state(void *force_update) {
 
   // Hashed logging takes at most 7 arguments, so the estimate goes on its own
   // line.
-  PBL_LOG_VERBOSE("Battery state: v_mv: %ld, i_ua: %ld, t_mc: %ld, td_ms: %lu",
+  PBL_LOG_VERBOSE("Battery state: v_mv: %" PRId32 ", i_ua: %" PRId32 ", t_mc: %" PRId32
+                  ", td_ms: %" PRIu32,
                   constants.voltage_mv, constants.current_ua, constants.temp_mc,
                   (uint32_t)((dt_ticks * 1000U) / PBL_TICK_HZ));
-  PBL_LOG_VERBOSE("Battery estimate: soc: %u, tte: %lu, ttf: %lu", s_last_battery_charge_state.pct,
-                  s_last_tte, s_last_ttf);
+  PBL_LOG_VERBOSE("Battery estimate: soc: %u, tte: %" PRIu32 ", ttf: %" PRIu32,
+                  s_last_battery_charge_state.pct, s_last_tte, s_last_ttf);
 
   if (update || (((now - s_last_log) / PBL_TICK_HZ > LOG_MIN_SEC) &&
                  (s_last_battery_charge_state.is_charging || (pct < ALWAYS_UPDATE_PCT)))) {
@@ -545,7 +537,7 @@ static void prv_update_state(void *force_update) {
                  s_last_battery_charge_state.pct, constants.voltage_mv, constants.current_ua,
                  constants.temp_mc, s_last_battery_charge_state.is_charging ? "yes" : "no",
                  s_last_battery_charge_state.is_plugged ? "yes" : "no");
-    prv_battery_state_put_change_event(s_last_battery_charge_state);
+    pbl_wire_publish(&battery_state_chan, nullptr);
     s_last_log = now;
   }
 
@@ -652,6 +644,10 @@ void battery_state_handle_connection_event(bool is_connected) {
 
 PBL_SYSCALL(BatteryChargeState, sys_battery_get_charge_state) {
   return battery_get_charge_state();
+}
+
+PreciseBatteryChargeState battery_get_precise_charge_state(void) {
+  return s_last_battery_charge_state;
 }
 
 BatteryChargeState battery_get_charge_state(void) {

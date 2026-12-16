@@ -44,7 +44,8 @@ the properties, the users and the last sample.
 `pbl_input_report()` calls every listener before it returns, in the context
 of the report: the debounce ISR for buttons, the background work queue for touch, the
 calling thread for injected input. There is no queue or thread of its own;
-the listeners that need to defer work already have the kernel event queue.
+the listeners that need to defer work queue a call to Main or submit it to
+a work queue.
 
 Listeners are registered with `PBL_INPUT_CALLBACK_DEFINE()` and must not
 block. Those that use APIs that are not ISR-safe check `pbl_in_isr()`.
@@ -61,10 +62,10 @@ PBL_INPUT_CALLBACK_DEFINE(prv_input_cb, NULL);
 
 The firmware has three listeners:
 
-- `pebble/src/core/input_buttons.c` turns key events into
-  `PEBBLE_BUTTON_DOWN_EVENT` / `PEBBLE_BUTTON_UP_EVENT`, so the click
-  recognizers and everything above them are unchanged. It also tracks the
-  held buttons and swaps up and down while the watch is rotated.
+- `pebble/src/core/input_buttons.c` hands key events to Main, which
+  publishes them on `button_chan`, so the click recognizers and everything
+  above them are unchanged. It also tracks the held buttons and swaps up and
+  down while the watch is rotated.
 - The touch service (`pebble/src/services/touch/touch.c`) collects each report and
   passes it to `touch_handle_update()` and `touch_handle_gesture()`.
 - `pebble/src/system/reset_keys.c` hard resets the watch when BACK and SELECT are

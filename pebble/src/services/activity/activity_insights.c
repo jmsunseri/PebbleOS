@@ -17,7 +17,6 @@
 #include <pbl/util/testing.h>
 #include <pbl/util/units.h>
 
-#include <pebble/applib/event_service_client.h>
 #include <pebble/services/activity/activity.h>
 #include <pebble/services/activity/activity_algorithm.h>
 #include <pebble/services/activity/activity_insights.h>
@@ -25,7 +24,9 @@
 #include <pebble/services/activity/health_util.h>
 #include <pebble/services/activity/hr_util.h>
 #include <pebble/services/activity/insights_settings.h>
+#include <pebble/services/blob_db/api.h>
 #include <pebble/services/clock.h>
+#include <pebble/services/notifications/notifications.h>
 #include <pebble/services/time.h>
 #include <pebble/services/timeline/health_layout.h>
 #include <pebble/services/timeline/timeline.h>
@@ -120,8 +121,8 @@ static ActivityInsightSettings s_activity_summary_settings;
 static ActivityInsightSettings s_activity_session_settings;
 
 static struct pbl_fs_watch *s_settings_watch =
-    nullptr;                                 // Required for handling settings file changes
-static EventServiceInfo s_blobdb_event_info; // Used to detect pin deletion events
+    nullptr; // Required for handling settings file changes
+static struct pbl_wire_subscriber s_blob_db_subscriber; // Used to detect pin deletion events
 
 // Timestamp and UUID of the last time we added a new summary pin - stored to flash to allow
 // us to continue to update the pin across reboots
@@ -2226,8 +2227,25 @@ static void prv_settings_file_changed_cb(void *data) {
   pbl_sys_work_call(prv_reload_settings, data);
 }
 
-static void prv_blobdb_event_handler(PebbleEvent *event, void *context) {
-  PebbleBlobDBEvent *blobdb_event = &event->blob_db;
+static bool prv_pin_was_removed(Uuid *id) {
+  return !uuid_is_invalid(id) && !timeline_exists(id);
+}
+
+static void prv_blobdb_event_handler(void *data, void *context) {
+  struct blob_db_change change;
+  if (!blob_db_get_change(data, &change)) {
+    return;
+  }
+  if (change.lost) {
+    if (prv_pin_was_removed(&s_activity_pin_state.uuid)) {
+      s_activity_pin_state.removed = true;
+    }
+    if (prv_pin_was_removed(&s_sleep_pin_state.uuid)) {
+      s_sleep_pin_state.removed = true;
+    }
+    return;
+  }
+  const PebbleBlobDBEvent *blobdb_event = &change.event;
   if (blobdb_event->db_id != BlobDBIdPins) {
     // we only care about pins
     return;
@@ -2253,11 +2271,11 @@ void activity_insights_init(time_t now_utc) {
   prv_reload_settings(nullptr);
 
   // Subscribe to pin removal events
-  s_blobdb_event_info = (EventServiceInfo){
-    .type = PEBBLE_BLOBDB_EVENT,
-    .handler = prv_blobdb_event_handler,
+  s_blob_db_subscriber = (struct pbl_wire_subscriber){
+    .chan = &blob_db_chan,
+    .fn = prv_blobdb_event_handler,
   };
-  event_service_client_subscribe(&s_blobdb_event_info);
+  pbl_wire_subscribe(&s_blob_db_subscriber);
 
   // Load in previous saved state
   // No need to lock mutex since this should only be called from activity_init
@@ -2304,7 +2322,7 @@ void activity_insights_init(time_t now_utc) {
 
     // Check if this pin has already been removed
     if (!timeline_exists(&s_activity_pin_state.uuid)) {
-      s_sleep_pin_state.removed = true;
+      s_activity_pin_state.removed = true;
     }
   }
 }

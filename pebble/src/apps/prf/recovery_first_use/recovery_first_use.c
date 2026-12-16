@@ -10,15 +10,16 @@
 #include <pbl/bluetooth/gap.h>
 #include <pbl/pp/session.h>
 #include <pbl/version.h>
+#include <pbl/wire/wire.h>
 
 #include <pebble/applib/app.h>
 #include <pebble/applib/app_malloc.h>
 #include <pebble/applib/app_timer.h>
-#include <pebble/applib/event_service_client.h>
 #include <pebble/applib/graphics/fonts.h>
 #include <pebble/applib/graphics/gtypes.h>
 #include <pebble/apps/core/spinner_ui_window.h>
 #include <pebble/apps/prf/recovery_first_use/recovery_first_use.h>
+#include <pebble/core/comm_session.h>
 #include <pebble/core/event_loop.h>
 #include <pebble/graphics/fonts/fonts.h>
 #include <pebble/graphics/ui/layer.h>
@@ -31,6 +32,8 @@
 #include <pebble/services/bluetooth/link.h>
 #include <pebble/services/bluetooth/local_id.h>
 #include <pebble/services/bluetooth/pairability.h>
+#include <pebble/services/get_bytes/get_bytes.h>
+#include <pebble/services/log_dump_endpoint.h>
 #include <pebble/ui/app_window_stack.h>
 #include <pebble/ui/qr_code.h>
 
@@ -57,17 +60,21 @@ typedef struct RecoveryFUAppData {
   bool spinner_is_visible;
   bool spinner_should_close;
 
-  EventServiceInfo pebble_mobile_app_event_info;
-  EventServiceInfo bt_connection_event_info;
-  EventServiceInfo pebble_gather_logs_event_info;
-  EventServiceInfo ble_device_name_updated_event_info;
+  struct pbl_wire_subscriber pebble_mobile_app_subscriber;
+  struct pbl_wire_subscriber bt_connection_subscriber;
+#ifdef CONFIG_SERVICE_GET_BYTES
+  struct pbl_wire_subscriber get_bytes_subscriber;
+#endif
+#ifdef CONFIG_SERVICE_LOG_DUMP_ENDPOINT
+  struct pbl_wire_subscriber log_dump_subscriber;
+#endif
+  struct pbl_wire_subscriber bt_peer_name_subscriber;
 
   GettingStartedButtonComboState button_combo_state;
 } RecoveryFUAppData;
 
 static const char *s_qr_url_fmt = "https://qr.repebble.com/?sn=%s&model=%s";
 
-// Unfortunately, the event_service_client_subscribe doesn't take a void *context...
 static RecoveryFUAppData *s_fu_app_data;
 
 static void prv_update_name_text(RecoveryFUAppData *data);
@@ -234,18 +241,19 @@ static void prv_allow_pairing(RecoveryFUAppData *data, bool allow) {
   }
 }
 
-static void prv_pebble_mobile_app_event_handler(PebbleEvent *event, void *context) {
+static void prv_pebble_mobile_app_changed(void *data, void *context) {
   if (!s_fu_app_data) {
     return;
   }
 
-  if (!event->bluetooth.comm_session_event.is_system) {
+  const PebbleCommSessionEvent event = comm_session_event_unpack(data);
+  if (!event.is_system) {
     return;
   }
 
-  const bool is_connected = event->bluetooth.comm_session_event.is_open;
+  const bool is_connected = event.is_open;
 
-  s_fu_app_data->is_pebble_mobile_app_connected = event->bluetooth.comm_session_event.is_open;
+  s_fu_app_data->is_pebble_mobile_app_connected = is_connected;
   if (is_connected) {
     s_fu_app_data->has_pebble_mobile_app_connected = true;
     bt_link_read_peer_name();
@@ -256,18 +264,18 @@ static void prv_pebble_mobile_app_event_handler(PebbleEvent *event, void *contex
   prv_update_name_text(s_fu_app_data);
 }
 
-static void prv_bt_event_handler(PebbleEvent *event, void *context) {
+static void prv_bt_changed(void *data, void *context) {
   if (!s_fu_app_data) {
     return;
   }
   prv_update_name_text(s_fu_app_data);
 }
 
-static void prv_gather_debug_info_event_handler(PebbleEvent *event, void *context) {
+static void prv_debug_info_transfer_handler(void *data, void *context) {
   if (!s_fu_app_data) {
     return;
   }
-  if (event->debug_info.state == DebugInfoStateStarted) {
+  if ((bool)(uintptr_t)data) {
     prv_show_spinner(s_fu_app_data);
   } else {
     prv_hide_spinner(s_fu_app_data);
@@ -290,29 +298,38 @@ static void handle_init(void) {
   data->is_pebble_mobile_app_connected = is_connected;
   prv_allow_pairing(data, !is_connected);
 
-  data->pebble_mobile_app_event_info = (EventServiceInfo){
-    .type = PEBBLE_COMM_SESSION_EVENT,
-    .handler = prv_pebble_mobile_app_event_handler,
+  data->pebble_mobile_app_subscriber = (struct pbl_wire_subscriber){
+    .chan = &comm_session_chan,
+    .fn = prv_pebble_mobile_app_changed,
   };
-  event_service_client_subscribe(&data->pebble_mobile_app_event_info);
+  pbl_wire_subscribe(&data->pebble_mobile_app_subscriber);
 
-  data->pebble_gather_logs_event_info = (EventServiceInfo){
-    .type = PEBBLE_GATHER_DEBUG_INFO_EVENT,
-    .handler = prv_gather_debug_info_event_handler,
+#ifdef CONFIG_SERVICE_GET_BYTES
+  data->get_bytes_subscriber = (struct pbl_wire_subscriber){
+    .chan = &get_bytes_chan,
+    .fn = prv_debug_info_transfer_handler,
   };
-  event_service_client_subscribe(&data->pebble_gather_logs_event_info);
+  pbl_wire_subscribe(&data->get_bytes_subscriber);
+#endif
+#ifdef CONFIG_SERVICE_LOG_DUMP_ENDPOINT
+  data->log_dump_subscriber = (struct pbl_wire_subscriber){
+    .chan = &log_dump_chan,
+    .fn = prv_debug_info_transfer_handler,
+  };
+  pbl_wire_subscribe(&data->log_dump_subscriber);
+#endif
 
-  data->bt_connection_event_info = (EventServiceInfo){
-    .type = PEBBLE_BT_CONNECTION_EVENT,
-    .handler = prv_bt_event_handler,
+  data->bt_connection_subscriber = (struct pbl_wire_subscriber){
+    .chan = &bt_connection_chan,
+    .fn = prv_bt_changed,
   };
-  event_service_client_subscribe(&data->bt_connection_event_info);
+  pbl_wire_subscribe(&data->bt_connection_subscriber);
 
-  data->ble_device_name_updated_event_info = (EventServiceInfo){
-    .type = PEBBLE_BLE_DEVICE_NAME_UPDATED_EVENT,
-    .handler = prv_bt_event_handler,
+  data->bt_peer_name_subscriber = (struct pbl_wire_subscriber){
+    .chan = &bt_peer_name_chan,
+    .fn = prv_bt_changed,
   };
-  event_service_client_subscribe(&data->ble_device_name_updated_event_info);
+  pbl_wire_subscribe(&data->bt_peer_name_subscriber);
 
   getting_started_button_combo_init(&data->button_combo_state, prv_select_combo_callback);
 
@@ -324,10 +341,15 @@ static void handle_deinit(void) {
 
   getting_started_button_combo_deinit(&data->button_combo_state);
 
-  event_service_client_unsubscribe(&data->pebble_mobile_app_event_info);
-  event_service_client_unsubscribe(&data->bt_connection_event_info);
-  event_service_client_unsubscribe(&data->pebble_gather_logs_event_info);
-  event_service_client_unsubscribe(&data->ble_device_name_updated_event_info);
+  pbl_wire_unsubscribe(&data->pebble_mobile_app_subscriber);
+  pbl_wire_unsubscribe(&data->bt_connection_subscriber);
+#ifdef CONFIG_SERVICE_GET_BYTES
+  pbl_wire_unsubscribe(&data->get_bytes_subscriber);
+#endif
+#ifdef CONFIG_SERVICE_LOG_DUMP_ENDPOINT
+  pbl_wire_unsubscribe(&data->log_dump_subscriber);
+#endif
+  pbl_wire_unsubscribe(&data->bt_peer_name_subscriber);
 
   app_window_stack_pop_all(false);
 

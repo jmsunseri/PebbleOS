@@ -4,8 +4,9 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
-#include <pebble/core/events.h>
+#include <pebble/services/blob_db/api.h>
 
 #define SHELL_PREFS_FILE_NAME "/shellpref"
 // A full page would be ideal, but requesting such a size can end up using two pages
@@ -53,3 +54,6 @@ void prefs_private_unlock(void);
 //! new value that was placed into the backing store.
 //! @param[in] event pointer to the blob DB event
 void prefs_private_handle_blob_db_event(PebbleBlobDBEvent *event);
+
+//! Called from Main when changes of the prefs database were lost, to read every pref again
+void prefs_private_handle_blob_db_lost(void);

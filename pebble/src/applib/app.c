@@ -6,14 +6,16 @@
 #include <pbl/profiler/profiler.h>
 
 #include <pebble/applib/app.h>
-#include <pebble/applib/event_service_client.h>
-#include <pebble/core/events.h>
+#include <pebble/core/input_buttons.h>
 #include <pebble/graphics/ui/layer.h>
 #include <pebble/graphics/ui/window_private.h>
 #include <pebble/graphics/ui/window_stack.h>
 #include <pebble/process_management/process_manager.h>
 #include <pebble/process_state/app_state/app_state.h>
-#include <pebble/syscall/syscall.h>
+#include <pebble/services/compositor/compositor.h>
+#include <pebble/services/tick_timer.h>
+#include <pebble/shell/system_theme.h>
+#include <pebble/syscalls.h>
 #include <pebble/ui/app_window_stack.h>
 
 PBL_PROFILER_NODE_DEFINE(render_app);
@@ -35,10 +37,7 @@ static void prv_render_app(void) {
 
   *app_state_get_framebuffer_render_pending() = true;
 
-  PebbleEvent event = {
-    .type = PEBBLE_RENDER_READY_EVENT,
-  };
-  sys_send_pebble_event_to_kernel(&event);
+  sys_compositor_app_render_ready();
 }
 
 static bool prv_window_is_render_scheduled(Window *window) {
@@ -68,6 +67,14 @@ void app_request_render(void) {
   }
 }
 
+void app_render_request(void *data) {
+  app_request_render();
+}
+
+void app_render_finished(void *data) {
+  *app_state_get_framebuffer_render_pending() = false;
+}
+
 //! Tasks that have to be done in between each event.
 static PBL_NOINLINE void event_loop_upkeep(void) {
   // Check to see if the most recent event caused us to pop our final window. If that's the case, we
@@ -75,11 +82,7 @@ static PBL_NOINLINE void event_loop_upkeep(void) {
   if (app_window_stack_count() == 0) {
     PBL_LOG_DBG("No more windows, killing current app");
 
-    PebbleEvent event = {
-      .type = PEBBLE_PROCESS_KILL_EVENT,
-      .kill = {.gracefully = true, .task = PebbleTask_App}
-    };
-    sys_send_pebble_event_to_kernel(&event);
+    sys_process_exit();
     return;
   }
 
@@ -89,10 +92,10 @@ static PBL_NOINLINE void event_loop_upkeep(void) {
   }
 }
 
-static void prv_app_will_focus_handler(PebbleEvent *e, void *context) {
+static void prv_app_will_focus_handler(void *data, void *context) {
   Window *window = app_window_stack_get_top_window();
   click_manager_reset(app_state_get_click_manager());
-  if (e->app_focus.in_focus) {
+  if ((bool)(uintptr_t)data) {
     if (window) {
       window_became_input_focus(window);
       // Do not call 'appear' handler on window displacing modal window
@@ -106,51 +109,47 @@ static void prv_app_will_focus_handler(PebbleEvent *e, void *context) {
   }
 }
 
-static void prv_app_button_down_handler(PebbleEvent *e, void *context) {
+static void prv_app_button_handler(void *data, void *context) {
+  const struct button_event e = button_event_unpack(data);
   WindowStack *app_window_stack = app_state_get_window_stack();
   if (window_stack_is_animating(app_window_stack)) {
     return;
   }
 
-  if (e->button.button_id == BUTTON_ID_BACK &&
-      !app_window_stack_get_top_window()->overrides_back_button) {
+  ClickRecognizer *recognizer = &app_state_get_click_manager()->recognizers[e.id];
+  if (!e.down) {
+    click_recognizer_handle_button_up(recognizer);
+    return;
+  }
+
+  if (e.id == BUTTON_ID_BACK && !app_window_stack_get_top_window()->overrides_back_button) {
     // a transition of NULL means we will use the stored pop transition for this stack item
     window_stack_pop_with_transition(app_window_stack, nullptr /* transition */);
     return;
   }
 
-  click_recognizer_handle_button_down(
-      &app_state_get_click_manager()->recognizers[e->button.button_id]);
-}
-
-static void prv_app_button_up_handler(PebbleEvent *e, void *context) {
-  if (window_stack_is_animating(app_state_get_window_stack())) {
-    return;
-  }
-
-  click_recognizer_handle_button_up(
-      &app_state_get_click_manager()->recognizers[e->button.button_id]);
+  click_recognizer_handle_button_down(recognizer);
 }
 
 // Redraws the visible window so anything resolving theme colors while drawing picks up the new
 // mode. Colors a window captured earlier need to be re-applied by its owner.
-static void prv_app_dark_mode_change_handler(PebbleEvent *e, void *context) {
+static void prv_app_dark_mode_change_handler(void *data, void *context) {
   Window *window = app_window_stack_get_top_window();
   if (window) {
     layer_mark_dirty(&window->layer);
   }
 }
 
-// this handler is called via the legacy2_status_bar_change_event and
+// this handler is called via the legacy2_status_bar_change_subscriber and
 // will update the status bar once a minute for non-fullscreen legacy2 apps
-static void prv_legacy2_status_bar_handler(PebbleEvent *e, void *context) {
+static void prv_legacy2_status_bar_handler(void *data, void *context) {
   Window *window = app_window_stack_get_top_window();
   // only force render if we're not fullscreen
   if (!window->is_fullscreen) {
     // a little logic to only force update when the minute changes
     ApplibInternalEventsInfo *events_info = app_state_get_applib_internal_events_info();
     struct pbl_tm currtime;
-    const time_t tick_time = e->clock_tick.tick_time;
+    const time_t tick_time = (time_t)(uintptr_t)data;
     sys_localtime_r(&tick_time, &currtime);
     const int minute_of_day = (currtime.tm_hour * 60) + currtime.tm_min;
     if (events_info->minute_of_last_legacy2_statusbar_change != minute_of_day) {
@@ -166,11 +165,11 @@ static void prv_legacy2_status_bar_timer_subscribe(void) {
     ApplibInternalEventsInfo *events_info = app_state_get_applib_internal_events_info();
     // Initialize the state for the status bar handler.
     events_info->minute_of_last_legacy2_statusbar_change = -1;
-    events_info->legacy2_status_bar_change_event = (EventServiceInfo){
-      .type = PEBBLE_TICK_EVENT,
-      .handler = prv_legacy2_status_bar_handler,
+    events_info->legacy2_status_bar_change_subscriber = (struct pbl_wire_subscriber){
+      .chan = &tick_timer_chan,
+      .fn = prv_legacy2_status_bar_handler,
     };
-    event_service_client_subscribe(&events_info->legacy2_status_bar_change_event);
+    pbl_wire_subscribe(&events_info->legacy2_status_bar_change_subscriber);
   }
   // NOTE: We could be super fancy and register and unregister when the fullscreen
   // status changes, but it's probably not worth it as we'll be waking up once a
@@ -181,20 +180,15 @@ static void prv_legacy2_status_bar_timer_unsubscribe(void) {
   // we should only unsubscribe if we subscribed in the first place
   if (process_manager_compiled_with_legacy2_sdk()) {
     ApplibInternalEventsInfo *events_info = app_state_get_applib_internal_events_info();
-    event_service_client_unsubscribe(&events_info->legacy2_status_bar_change_event);
+    pbl_wire_unsubscribe(&events_info->legacy2_status_bar_change_subscriber);
   }
-}
-
-static void prv_app_callback_handler(PebbleEvent *e) {
-  e->callback.callback(e->callback.data);
 }
 
 static PBL_NOINLINE void prv_handle_deinit_event(void) {
   ApplibInternalEventsInfo *events_info = app_state_get_applib_internal_events_info();
-  event_service_client_unsubscribe(&events_info->will_focus_event);
-  event_service_client_unsubscribe(&events_info->button_down_event);
-  event_service_client_unsubscribe(&events_info->button_up_event);
-  event_service_client_unsubscribe(&events_info->dark_mode_change_event);
+  pbl_wire_unsubscribe(&events_info->will_focus_subscriber);
+  pbl_wire_unsubscribe(&events_info->button_subscriber);
+  pbl_wire_unsubscribe(&events_info->dark_mode_subscriber);
   prv_legacy2_status_bar_timer_unsubscribe(); // a no-op on sdk3+ applications
   WindowStack *app_window_stack = app_state_get_window_stack();
   window_stack_lock_push(app_window_stack);
@@ -225,53 +219,38 @@ void app_event_loop_common(void) {
   // an event being sent to the kernel and therefore should be done before any other events are
   // generated by us to ensure we don't miss out on anything.
   ApplibInternalEventsInfo *events_info = app_state_get_applib_internal_events_info();
-  events_info->will_focus_event = (EventServiceInfo){
-    .type = PEBBLE_APP_WILL_CHANGE_FOCUS_EVENT,
-    .handler = prv_app_will_focus_handler,
+  events_info->will_focus_subscriber = (struct pbl_wire_subscriber){
+    .chan = &app_will_focus_chan,
+    .fn = prv_app_will_focus_handler,
   };
-  events_info->button_down_event = (EventServiceInfo){
-    .type = PEBBLE_BUTTON_DOWN_EVENT,
-    .handler = prv_app_button_down_handler,
+  pbl_wire_subscribe(&events_info->will_focus_subscriber);
+  events_info->button_subscriber = (struct pbl_wire_subscriber){
+    .chan = &button_chan,
+    .fn = prv_app_button_handler,
   };
-  events_info->button_up_event = (EventServiceInfo){
-    .type = PEBBLE_BUTTON_UP_EVENT,
-    .handler = prv_app_button_up_handler,
+  pbl_wire_subscribe(&events_info->button_subscriber);
+  events_info->dark_mode_subscriber = (struct pbl_wire_subscriber){
+    .chan = &dark_mode_chan,
+    .fn = prv_app_dark_mode_change_handler,
   };
-  event_service_client_subscribe(&events_info->will_focus_event);
-  event_service_client_subscribe(&events_info->button_down_event);
-  event_service_client_subscribe(&events_info->button_up_event);
-  events_info->dark_mode_change_event = (EventServiceInfo){
-    .type = PEBBLE_DARK_MODE_CHANGE_EVENT,
-    .handler = prv_app_dark_mode_change_handler,
-  };
-  event_service_client_subscribe(&events_info->dark_mode_change_event);
+  pbl_wire_subscribe(&events_info->dark_mode_subscriber);
   prv_legacy2_status_bar_timer_subscribe(); // a no-op on sdk3+ applications
 
   event_loop_upkeep();
 
-  // Event loop:
   while (1) {
-    PebbleEvent event;
+    struct pbl_task_call call;
+    sys_process_get_call(&call);
 
-    sys_get_pebble_event(&event);
-
-    if (event.type == PEBBLE_PROCESS_DEINIT_EVENT) {
+    if (call.fn == nullptr) {
       prv_handle_deinit_event();
       // We're done here. Return the app's main function.
-      event_cleanup(&event);
       return;
-    } else if (event.type == PEBBLE_CALLBACK_EVENT) {
-      prv_app_callback_handler(&event);
-    } else if (event.type == PEBBLE_RENDER_REQUEST_EVENT) {
-      app_request_render();
-    } else if (event.type == PEBBLE_RENDER_FINISHED_EVENT) {
-      *app_state_get_framebuffer_render_pending() = false;
-    } else {
-      event_service_client_handle_event(&event);
     }
 
+    call.fn(call.data);
+
     mcu_fpu_cleanup();
-    event_cleanup(&event);
 
     event_loop_upkeep();
   }

@@ -56,6 +56,11 @@ pebble_unit_test(test_blob_db2_endpoint
     pebble/src/services/blob_db/util.c
 )
 
+pebble_unit_test(test_blob_db_api
+  SOURCES
+    pebble/src/services/blob_db/api.c
+)
+
 pebble_unit_test(test_app_db
   MODULES settings rand
   SOURCES
@@ -71,7 +76,6 @@ pebble_unit_test(test_app_glance_db
     tests/unit/support/fakes/fake_rtc.c
     pebble/tests/unit/support/fakes/fake_tz_storage.c
     pebble/tests/unit/support/fakes/fake_settings.c
-    pebble/tests/unit/support/fakes/fake_events.c
 )
 
 pebble_unit_test(test_contacts_db
@@ -151,4 +155,12 @@ pebble_unit_test(test_health_db
   SOURCES
     pebble/tests/unit/support/fakes/fake_settings.c
     pebble/src/services/blob_db/health_db.c
+)
+
+pebble_unit_test(test_settings_blob_db
+  MODULES settings time
+  SOURCES
+    pebble/src/services/blob_db/settings_blob_db.c
+    tests/unit/support/fakes/fake_rtc.c
+    pebble/tests/unit/support/fakes/fake_tz_storage.c
 )

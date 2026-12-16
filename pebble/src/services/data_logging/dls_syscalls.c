@@ -5,21 +5,13 @@
 
 #include <pbl/kernel/syscall.h>
 #include <pbl/logging/logging.h>
-#include <pbl/util/uuid.h>
 
 #include <pebble/process_management/process_manager.h>
 #include <pebble/services/data_logging/data_logging_service.h>
 #include <pebble/services/data_logging/dls_private.h>
-#include <pebble/syscall/syscall.h>
+#include <pebble/syscalls.h>
 
 PBL_LOG_MODULE_DECLARE(service_data_logging, CONFIG_SERVICE_DATA_LOGGING_LOG_LEVEL);
-
-static void prv_assert_session_owned_by_caller(DataLoggingSession *session) {
-  const PebbleProcessMd *md = sys_process_manager_get_current_process_md();
-  if (md == nullptr || !uuid_equal(&session->app_uuid, &md->uuid)) {
-    pbl_syscall_fail();
-  }
-}
 
 PBL_SYSCALL(DataLoggingSessionRef, sys_data_logging_create, (VAL, uint32_t, tag),
             (VAL, DataLoggingItemType, item_type), (VAL, uint16_t, item_size),
@@ -48,8 +40,8 @@ PBL_SYSCALL(void, sys_data_logging_finish, (VAL, DataLoggingSessionRef, session_
     return; // TODO: Return error code?
   }
 
-  if (from_user) {
-    prv_assert_session_owned_by_caller(session);
+  if (from_user && !dls_is_session_of_current_process(session)) {
+    pbl_syscall_fail();
   }
 
   dls_finish(session);
@@ -69,7 +61,9 @@ PBL_SYSCALL(DataLoggingResult, sys_data_logging_log, (VAL, DataLoggingSessionRef
   }
 
   if (from_user) {
-    prv_assert_session_owned_by_caller(session);
+    if (!dls_is_session_of_current_process(session)) {
+      pbl_syscall_fail();
+    }
 
     uint32_t num_bytes;
     if (ckd_mul(&num_bytes, num_items, (uint32_t)session->item_size)) {

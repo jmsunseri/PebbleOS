@@ -8,12 +8,17 @@
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
 #include <pbl/util/trig.h>
+#include <pbl/wire/wire.h>
 
 #include <pebble/applib/accel_service.h>
 #include <pebble/applib/compass_service.h>
+#include <pebble/core/event_loop.h>
+#include <pebble/core/pebble_tasks.h>
+#include <pebble/core/task_domains.h>
+#include <pebble/services/battery/battery_state.h>
 #include <pebble/services/ecompass.h>
-#include <pebble/services/event_service.h>
-#include <pebble/syscall/syscall.h>
+#include <pebble/syscalls.h>
+#include <pebble/system/panic.h>
 
 PBL_LOG_MODULE_DEFINE(service_ecompass, CONFIG_SERVICE_ECOMPASS_LOG_LEVEL);
 
@@ -64,6 +69,11 @@ static struct pbl_wallclock_work s_cb_info;
 
 static uint8_t s_compass_subscribers_count = 0;
 static bool s_compass_subscribers[NumPebbleTask] = {};
+
+static void prv_heading_subscribers_changed(const struct pbl_wire_domain *domain, bool subscribed);
+
+PBL_WIRE_USER_CHANNEL_DEFINE_TRACKED(ecompass_heading_chan, prv_heading_subscribers_changed,
+                                     &main_workq);
 
 //////////////////////////////////////////////////////////////////////////////////
 // Accel service state variables
@@ -177,7 +187,7 @@ static void prv_accel_for_compass_handler(AccelRawData *d, uint32_t num_samples,
   y /= (int)num_samples;
   z /= (int)num_samples;
 
-  // TODO: could this ever be called in the middle of ecompass_service_handle?
+  // TODO: could this ever be called in the middle of prv_handle_sample?
   // map accel data to NED coordinate system
   s_accel_data.x = y;
   s_accel_data.y = x;
@@ -223,20 +233,29 @@ static void prv_compass_data_service_start(PebbleTask task) {
   PBL_LOG_DBG("subscribers %" PRIu8, s_compass_subscribers_count);
 }
 
+static void prv_heading_subscribers_changed(const struct pbl_wire_domain *domain, bool subscribed) {
+  const PebbleTask task = pebble_task_for_wire_domain(domain);
+  if (subscribed) {
+    prv_compass_data_service_start(task);
+  } else {
+    prv_compass_data_service_stop(task);
+  }
+}
+
 void ecompass_set_rotated(bool rotated) {
   pbl_mutex_lock(&s_mag_mutex, PBL_FOREVER);
   s_rotated = rotated;
   pbl_mutex_unlock(&s_mag_mutex);
 }
 
+static void prv_handle_sample(struct pbl_work *work);
+static PBL_WORK_DEFINE(s_sample_work, prv_handle_sample);
+
 static void prv_mag_batch_cb(const struct pbl_sensor *sensor, const struct pbl_sensor_batch *batch,
                              void *user_data) {
   int32_t nt[3];
 
   const uint16_t num_frames = pbl_sensor_num_frames(batch, PBL_SENSOR_MAGN);
-  PebbleEvent e = {
-    .type = PEBBLE_ECOMPASS_SERVICE_EVENT,
-  };
 
   if (num_frames == 0U || pbl_sensor_decode(sensor, batch, PBL_SENSOR_SPEC(PBL_SENSOR_MAGN),
                                             1000000000U, num_frames - 1U, 1U, nt) < 0) {
@@ -256,8 +275,7 @@ static void prv_mag_batch_cb(const struct pbl_sensor *sensor, const struct pbl_s
   };
   pbl_mutex_unlock(&s_mag_mutex);
 
-  // event_put() may block on Main, which takes s_mag_mutex: post without it
-  event_put(&e);
+  pbl_work_submit(&main_workq, &s_sample_work);
 }
 
 static const struct pbl_sensor_listener s_mag_listener = {
@@ -281,21 +299,32 @@ void ecompass_handle_battery_state_change_event(PreciseBatteryChargeState new_st
   }
 }
 
+static void prv_battery_state_changed(void *data, void *context) {
+  ecompass_handle_battery_state_change_event(battery_get_precise_charge_state());
+}
+
+static struct pbl_wire_subscriber s_battery_state_subscriber = {
+  .chan = &battery_state_chan,
+  .fn = prv_battery_state_changed,
+};
+
 void ecompass_service_init(void) {
   s_service_init = true;
+  pbl_wire_subscribe(&s_battery_state_subscriber);
   pbl_wallclock_work_init(&s_cb_info, prv_calibration_time_expired_cb);
 
   int ret = pbl_sensor_set_listener(MAG, &s_mag_listener);
   PBL_ASSERTN(ret == 0);
   (void)pbl_sensor_attr_set(MAG, PBL_SENSOR_SPEC(PBL_SENSOR_MAGN), PBL_SENSOR_ATTR_REPORT_LATENCY,
                             &(int32_t){0});
-
-  event_service_init(PEBBLE_COMPASS_DATA_EVENT, &prv_compass_data_service_start,
-                     &prv_compass_data_service_stop);
 }
 
-void ecompass_service_handle(void) {
+static void prv_handle_sample(struct pbl_work *work) {
   static int samples_collected = 0;
+
+  if (launcher_panic_get_current_error()) {
+    return;
+  }
 
   // Samples are reported for any magnetometer user
   if (s_compass_subscribers_count == 0) {
@@ -386,31 +415,31 @@ void ecompass_service_handle(void) {
   int32_t roll = 0, pitch = 0;
   prv_get_roll_and_pitch(&accel_data, &roll, &pitch);
 
-  PebbleEvent e = {
-    .type = PEBBLE_COMPASS_DATA_EVENT,
-    .compass_data = {
-      .magnetic_heading = prv_correct_for_roll_and_pitch(&accel_data, &mag_data, roll, pitch),
-      .calib_status = s_current_cal_status
-    }
-  };
-
-  s_last_heading = e.compass_data.magnetic_heading;
-  event_put(&e);
+  s_last_heading = prv_correct_for_roll_and_pitch(&accel_data, &mag_data, roll, pitch);
+  pbl_wire_publish(&ecompass_heading_chan,
+                   ecompass_heading_pack(s_last_heading, (uint8_t)s_current_cal_status));
 }
 
-//////////////////////////////////////////////////////////////////////////////////
-// System call handlers
-
-PBL_SYSCALL(bool, sys_ecompass_service_subscribed) {
-  PebbleTask task = pebble_task_get_current();
+bool ecompass_task_subscribed(PebbleTask task) {
   return s_compass_subscribers[task];
 }
 
-PBL_SYSCALL(void, sys_ecompass_get_last_heading, (OUT, CompassHeadingData *, data)) {
+void ecompass_get_last_heading(CompassHeadingData *data) {
   *data = (CompassHeadingData){
     .magnetic_heading = s_last_heading,
     .true_heading = s_last_heading,
     .compass_status = s_current_cal_status,
     .is_declination_valid = false
   };
+}
+
+//////////////////////////////////////////////////////////////////////////////////
+// System call handlers
+
+PBL_SYSCALL(bool, sys_ecompass_service_subscribed) {
+  return ecompass_task_subscribed(pebble_task_get_current());
+}
+
+PBL_SYSCALL(void, sys_ecompass_get_last_heading, (OUT, CompassHeadingData *, data)) {
+  ecompass_get_last_heading(data);
 }

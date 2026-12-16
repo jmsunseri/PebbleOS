@@ -12,7 +12,6 @@
 #include <pbl/util/time.h>
 #include <pbl/util/units.h>
 
-#include <pebble/core/events.h>
 #include <pebble/process_state/app_state/app_state.h>
 #include <pebble/services/clock.h>
 #include <pebble/services/notifications/alerts_preferences.h>
@@ -56,16 +55,7 @@ static void prv_update_active_time(bool is_active) {
   }
 }
 
-static void prv_put_dnd_event(bool is_active) {
-  PebbleEvent e = (PebbleEvent){
-    .type = PEBBLE_DO_NOT_DISTURB_EVENT,
-    .do_not_disturb = {
-      .is_active = is_active,
-    }
-  };
-
-  event_put(&e);
-}
+PBL_WIRE_CHANNEL_DEFINE(do_not_disturb_chan);
 
 static char *prv_bool_to_string(bool active) {
   return active ? "Active" : "Inactive";
@@ -81,7 +71,7 @@ static void prv_do_update(void) {
   PBL_LOG_DBG("Quiet Time: %s", prv_bool_to_string(is_active));
 
   prv_update_active_time(is_active);
-  prv_put_dnd_event(is_active);
+  pbl_wire_publish(&do_not_disturb_chan, (void *)(uintptr_t)is_active);
 }
 
 static void prv_toggle_smart_dnd(void *e_dialog) {
@@ -367,7 +357,7 @@ void do_not_disturb_handle_pref_synced(void) {
   prv_try_update_schedule_mode_callback(false);
 }
 
-void do_not_disturb_handle_calendar_event(PebbleCalendarEvent *e) {
+void do_not_disturb_handle_calendar_change(void) {
   prv_do_update();
 }
 

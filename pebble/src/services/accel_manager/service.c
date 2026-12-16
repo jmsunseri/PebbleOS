@@ -3,6 +3,11 @@
 
 #include <pbl/kernel/syscall.h>
 
+#include <pebble/core/event_loop.h>
+#include <pebble/core/main_queue.h>
+#include <pebble/core/pebble_tasks.h>
+#include <pebble/core/task_domains.h>
+#include <pebble/process_management/process_manager.h>
 #include <pebble/services/accel_manager.h>
 
 #ifdef CONFIG_SENSOR_ACCEL
@@ -21,12 +26,11 @@
 #include <pbl/util/bits.h>
 #include <pbl/util/list.h>
 #include <pbl/util/math.h>
+#include <pbl/wire/wire.h>
 
-#include <pebble/core/events.h>
-#include <pebble/services/event_service.h>
 #include <pebble/services/imu/units.h>
 #include <pebble/services/vibe_pattern.h>
-#include <pebble/syscall/syscall.h>
+#include <pebble/syscalls.h>
 
 PBL_LOG_MODULE_DEFINE(service_accel_manager, CONFIG_SERVICE_ACCEL_MANAGER_LOG_LEVEL);
 
@@ -46,7 +50,7 @@ typedef struct AccelManagerState {
 
   //! Which task we should call the data_cb_handler on
   PebbleTask task;
-  CallbackEventCallback data_cb_handler;
+  pbl_work_call_fn_t data_cb_handler;
   void *data_cb_context;
 
   uint64_t timestamp_ms;    // timestamp of first item in the buffer
@@ -59,19 +63,24 @@ typedef struct AccelManagerState {
 //! List of all registered consumers of accel data. Points to AccelManagerState objects.
 static ListNode *s_data_subscribers = nullptr;
 
-//! Reference count of how many shake subscribers we have. Used to turn off the feature when not
-//! in use.
-static uint8_t s_shake_subscribers_count = 0;
-//! Reference count of how many double tap subscribers we have. Used to turn off the feature when
-//! not in use.
-static uint8_t s_double_tap_subscribers_count = 0;
+//! Tasks subscribed to shakes, by PebbleTask bit. Used to turn off the feature when not in use.
+static PebbleTaskBitset s_shake_tasks = 0;
+//! Tasks subscribed to double taps, by PebbleTask bit. Used to turn off the feature when unused.
+static PebbleTaskBitset s_double_tap_tasks = 0;
+
+static void prv_shake_changed(const struct pbl_wire_domain *domain, bool subscribed);
+static void prv_double_tap_changed(const struct pbl_wire_domain *domain, bool subscribed);
+
+PBL_WIRE_USER_CHANNEL_DEFINE_TRACKED(accel_shake_chan, prv_shake_changed, &main_workq);
+PBL_WIRE_USER_CHANNEL_DEFINE_TRACKED(accel_double_tap_chan, prv_double_tap_changed, &main_workq);
+PBL_WIRE_CHANNEL_DEFINE(accel_motion_backlight_chan);
 
 //! Client for shake and double tap events
 static void prv_event_cb(struct pbl_sensing_client *client, const struct pbl_sensor_event *event);
 static void prv_event_work(struct pbl_work *work);
 static struct pbl_sensing_client s_event_client;
 
-//! Events detected, posted from a work item: event_put() may block, which callbacks must not
+//! Events detected, published from a work item rather than from the sensing callback
 #define EVENT_QUEUE_SIZE 4U
 static struct pbl_sensor_event s_events[EVENT_QUEUE_SIZE];
 static uint8_t s_events_first;
@@ -99,7 +108,7 @@ static bool s_shake_sensitivity_high;
 //! The driver's threshold, restored after high sensitivity while no sensitivity is set
 static int32_t s_shake_threshold_default;
 
-static uint32_t prv_get_max_batch(void) {
+uint32_t accel_manager_get_max_samples_per_update(void) {
   int32_t val = 0;
 
   if (pbl_sensor_attr_get(ACCEL, PBL_SENSOR_SPEC(PBL_SENSOR_ACCEL), PBL_SENSOR_ATTR_BATCH_MAX,
@@ -149,72 +158,49 @@ static int64_t prv_realtime_offset_ms(void) {
 static void prv_update_events(void) {
   uint8_t events = 0U;
 
-  if (s_shake_subscribers_count > 0) {
+  if ((s_shake_tasks != 0) || s_motion_backlight_subscribed) {
     events |= PBL_BIT(PBL_SENSOR_EVENT_SHAKE);
   }
-  if (s_double_tap_subscribers_count > 0) {
+  if (s_double_tap_tasks != 0) {
     events |= PBL_BIT(PBL_SENSOR_EVENT_DOUBLE_TAP);
   }
 
   pbl_sensing_client_set_events(&s_event_client, events);
 }
 
-static void prv_shake_add_subscriber_cb(PebbleTask task) {
+static void prv_set_task(PebbleTaskBitset *tasks, PebbleTask task, bool subscribed) {
+  const PebbleTaskBitset bit = (PebbleTaskBitset)(1 << task);
   pbl_sensing_lock(ACCEL);
-  if (++s_shake_subscribers_count == 1) {
-    PBL_LOG_DBG("Starting accel shake service");
-    prv_update_events();
+  if (subscribed) {
+    *tasks |= bit;
+  } else {
+    *tasks &= (PebbleTaskBitset)~bit;
   }
+  prv_update_events();
   pbl_sensing_unlock(ACCEL);
 }
 
-static void prv_shake_remove_subscriber_cb(PebbleTask task) {
-  pbl_sensing_lock(ACCEL);
-  PBL_ASSERTN(s_shake_subscribers_count > 0);
-  if (--s_shake_subscribers_count == 0) {
-    PBL_LOG_DBG("Stopping accel shake service");
-    prv_update_events();
-  }
-  pbl_sensing_unlock(ACCEL);
+static void prv_shake_changed(const struct pbl_wire_domain *domain, bool subscribed) {
+  const PebbleTask task = pebble_task_for_wire_domain(domain);
+  PBL_LOG_DBG("%s subscribes to shakes: %d", pebble_task_get_name(task), subscribed);
+  prv_set_task(&s_shake_tasks, task, subscribed);
 }
 
-static void prv_double_tap_add_subscriber_cb(PebbleTask task) {
-  pbl_sensing_lock(ACCEL);
-  if (++s_double_tap_subscribers_count == 1) {
-    PBL_LOG_DBG("Starting accel double tap service");
-    prv_update_events();
-  }
-  pbl_sensing_unlock(ACCEL);
-}
-
-static void prv_double_tap_remove_subscriber_cb(PebbleTask task) {
-  pbl_sensing_lock(ACCEL);
-  PBL_ASSERTN(s_double_tap_subscribers_count > 0);
-  if (--s_double_tap_subscribers_count == 0) {
-    PBL_LOG_DBG("Stopping accel double tap service");
-    prv_update_events();
-  }
-  pbl_sensing_unlock(ACCEL);
+static void prv_double_tap_changed(const struct pbl_wire_domain *domain, bool subscribed) {
+  const PebbleTask task = pebble_task_for_wire_domain(domain);
+  PBL_LOG_DBG("%s subscribes to double taps: %d", pebble_task_get_name(task), subscribed);
+  prv_set_task(&s_double_tap_tasks, task, subscribed);
 }
 
 static bool prv_call_data_callback(AccelManagerState *state) {
   switch (state->task) {
+    // Note: These calls may fail if the queue is full but when a new sample
+    // becomes available from the driver, we will retry anyway
     case PebbleTask_App:
     case PebbleTask_Worker:
-    case PebbleTask_Main: {
-      PebbleEvent event = {
-        .type = PEBBLE_CALLBACK_EVENT,
-        .callback = {
-          .callback = state->data_cb_handler,
-          .data = state->data_cb_context,
-        },
-      };
-
-      struct pbl_msgq *queue = pebble_task_get_to_queue(state->task);
-      // Note: This call may fail if the queue is full but when a new sample
-      // becomes available from the driver, we will retry anyway
-      return pbl_msgq_put(queue, &event, PBL_NO_WAIT) == 0;
-    }
+      return process_manager_try_call(state->task, state->data_cb_handler, state->data_cb_context);
+    case PebbleTask_Main:
+      return main_queue_try_call(state->data_cb_handler, state->data_cb_context);
     case PebbleTask_SysWorkq:
       return pbl_sys_work_call(state->data_cb_handler, state->data_cb_context);
     case PebbleTask_SysWorkqHigh:
@@ -307,13 +293,8 @@ static uint32_t prv_compute_delta_pos(AccelData *cur_pos, AccelData *last_pos) {
 
 void accel_manager_set_motion_backlight_enabled(bool enabled) {
   pbl_sensing_lock(ACCEL);
-  if (enabled && !s_motion_backlight_subscribed) {
-    prv_shake_add_subscriber_cb(PebbleTask_Main);
-    s_motion_backlight_subscribed = true;
-  } else if (!enabled && s_motion_backlight_subscribed) {
-    prv_shake_remove_subscriber_cb(PebbleTask_Main);
-    s_motion_backlight_subscribed = false;
-  }
+  s_motion_backlight_subscribed = enabled;
+  prv_update_events();
   pbl_sensing_unlock(ACCEL);
 }
 
@@ -336,12 +317,6 @@ void accel_manager_init(void) {
     .event = prv_event_cb,
   };
   (void)pbl_sensing_client_add(&s_event_client);
-
-  event_service_init(PEBBLE_ACCEL_SHAKE_EVENT, &prv_shake_add_subscriber_cb,
-                     &prv_shake_remove_subscriber_cb);
-
-  event_service_init(PEBBLE_ACCEL_DOUBLE_TAP_EVENT, &prv_double_tap_add_subscriber_cb,
-                     &prv_double_tap_remove_subscriber_cb);
 
 // Apply saved motion sensitivity preference for Asterix/Obelix
 #if defined(CONFIG_ACCEL_SENSITIVITY) && defined(CONFIG_SHELL_PREFS)
@@ -369,7 +344,7 @@ static void prv_make_accel_data(const int32_t mms2[3], uint64_t timestamp_ms,
   };
 }
 
-PBL_SYSCALL(int, sys_accel_manager_peek, (OUT, AccelData *, accel_data)) {
+int accel_manager_peek(AccelData *accel_data) {
   PBL_ANALYTICS_ADD(accel_peek_count, 1);
 
   int32_t mms2[3];
@@ -389,7 +364,7 @@ PBL_SYSCALL(int, sys_accel_manager_peek, (OUT, AccelData *, accel_data)) {
   return 0;
 }
 
-static bool prv_is_supported_rate(AccelSamplingRate rate) {
+bool accel_manager_is_supported_rate(AccelSamplingRate rate) {
   switch (rate) {
     case ACCEL_SAMPLING_10HZ:
     case ACCEL_SAMPLING_25HZ:
@@ -401,25 +376,10 @@ static bool prv_is_supported_rate(AccelSamplingRate rate) {
   }
 }
 
-PBL_SYSCALL(AccelManagerState *, sys_accel_manager_data_subscribe, (VAL, AccelSamplingRate, rate),
-            (VAL, AccelDataReadyCallback, data_cb), (VAL, void *, context),
-            (VAL, PebbleTask, handler_task)) {
+AccelManagerState *accel_manager_data_subscribe(AccelSamplingRate rate,
+                                                AccelDataReadyCallback data_cb, void *context,
+                                                PebbleTask handler_task) {
   AccelManagerState *state;
-
-  // `handler_task` decides where prv_call_data_callback() dispatches the
-  // user-supplied data_cb. For Main/SysWorkq/SysWorkqHigh values
-  // the callback ends up invoked directly in kernel mode (either via the
-  // Main event loop's PEBBLE_CALLBACK_EVENT handler, pbl_sys_work_call,
-  // or pbl_sys_work_call_high) — handing an unprivileged app arbitrary
-  // kernel-mode code execution. Force unprivileged callers onto their own
-  // task so the dispatch lands in their app/worker event loop instead.
-  if (from_user) {
-    handler_task = pebble_task_get_current();
-
-    if (!prv_is_supported_rate(rate)) {
-      rate = ACCEL_SAMPLING_25HZ;
-    }
-  }
 
   pbl_sensing_lock(ACCEL);
   {
@@ -437,7 +397,7 @@ PBL_SYSCALL(AccelManagerState *, sys_accel_manager_data_subscribe, (VAL, AccelSa
       .task = handler_task,
       .data_cb_handler = data_cb,
       .data_cb_context = context,
-      .samples_per_update = prv_get_max_batch(),
+      .samples_per_update = accel_manager_get_max_samples_per_update(),
     };
 
     bool no_subscribers_before = (s_data_subscribers == nullptr);
@@ -457,12 +417,8 @@ PBL_SYSCALL(AccelManagerState *, sys_accel_manager_data_subscribe, (VAL, AccelSa
   return state;
 }
 
-// Several syscalls in this file take an AccelManagerState pointer that came from
-// userspace. Without validation, an app can fabricate one and use the embedded
-// fields (timestamp_ms, raw_buffer, list_node, ...) as kernel read/write primitives.
-// Walk the authoritative kernel-side subscriber list to confirm the pointer really
-// is one we handed out. The list is short (one entry per active subscriber) so the
-// walk is cheap. Caller must hold the sensing lock of the accelerometer.
+// Walks the subscriber list, which is short, to confirm the pointer is one we handed out.
+// Caller must hold the sensing lock of the accelerometer.
 static bool prv_state_is_valid_subscriber(const AccelManagerState *state) {
   if (state == nullptr) {
     return false;
@@ -475,17 +431,15 @@ static bool prv_state_is_valid_subscriber(const AccelManagerState *state) {
   return false;
 }
 
-static void prv_assert_state_from_user(const AccelManagerState *state, bool from_user) {
-  if (!from_user) {
-    return;
-  }
+bool accel_manager_is_task_subscription(const AccelManagerState *state, PebbleTask task) {
   pbl_sensing_lock(ACCEL);
-  bool valid = prv_state_is_valid_subscriber(state) && (state->task == pebble_task_get_current());
+  bool valid = prv_state_is_valid_subscriber(state) && (state->task == task);
   pbl_sensing_unlock(ACCEL);
   if (!valid) {
-    PBL_LOG_ERR("Rejecting unknown AccelManagerState %p from unprivileged caller", state);
-    pbl_syscall_fail();
+    PBL_LOG_ERR("Rejecting unknown AccelManagerState %p", state);
   }
+
+  return valid;
 }
 
 static void prv_remove_subscriber_locked(AccelManagerState *state) {
@@ -499,8 +453,7 @@ static void prv_remove_subscriber_locked(AccelManagerState *state) {
   }
 }
 
-PBL_SYSCALL(bool, sys_accel_manager_data_unsubscribe, (VAL, AccelManagerState *, state)) {
-  prv_assert_state_from_user(state, from_user);
+bool accel_manager_data_unsubscribe(AccelManagerState *state) {
   bool event_outstanding;
   pbl_sensing_lock(ACCEL);
   {
@@ -527,13 +480,9 @@ void accel_manager_remove_task_subscriptions(PebbleTask task) {
   pbl_sensing_unlock(ACCEL);
 }
 
-PBL_SYSCALL(int, sys_accel_manager_set_sampling_rate, (VAL, AccelManagerState *, state),
-            (VAL, AccelSamplingRate, rate)) {
-  prv_assert_state_from_user(state, from_user);
-
-  // Make sure the rate is one of our externally supported fixed rates
-  if (!prv_is_supported_rate(rate)) {
-    return -1;
+int accel_manager_set_sampling_rate(AccelManagerState *state, AccelSamplingRate rate) {
+  if (!accel_manager_is_supported_rate(rate)) {
+    return -EINVAL;
   }
 
   pbl_sensing_client_set_frequency(&state->client, (uint32_t)rate * 1000U);
@@ -556,16 +505,10 @@ uint32_t accel_manager_set_jitterfree_sampling_rate(AccelManagerState *state,
   return ONLY_SUPPORTED_JITTERFREE_RATE_MILLIHZ;
 }
 
-PBL_SYSCALL(int, sys_accel_manager_set_sample_buffer, (VAL, AccelManagerState *, state),
-            (VAL, AccelRawData *, buffer), (VAL, uint32_t, samples_per_update)) {
-  prv_assert_state_from_user(state, from_user);
-  if (samples_per_update > prv_get_max_batch()) {
-    return -1;
-  }
-
-  // A batch size of 0 never writes the buffer, so it's neither checked nor kept
-  if (from_user && samples_per_update > 0) {
-    pbl_syscall_verify_user(buffer, samples_per_update * sizeof(AccelRawData));
+int accel_manager_set_sample_buffer(AccelManagerState *state, AccelRawData *buffer,
+                                    uint32_t samples_per_update) {
+  if (samples_per_update > accel_manager_get_max_samples_per_update()) {
+    return -EINVAL;
   }
 
   pbl_sensing_lock(ACCEL);
@@ -583,14 +526,8 @@ PBL_SYSCALL(int, sys_accel_manager_set_sample_buffer, (VAL, AccelManagerState *,
   return 0;
 }
 
-PBL_SYSCALL(uint32_t, sys_accel_manager_get_max_samples_per_update) {
-  return prv_get_max_batch();
-}
-
-PBL_SYSCALL(uint32_t, sys_accel_manager_get_num_samples, (VAL, AccelManagerState *, state),
-            (OUT, uint64_t *, timestamp_ms), (OUT, uint32_t *, generation)) {
-  prv_assert_state_from_user(state, from_user);
-
+uint32_t accel_manager_get_num_samples(AccelManagerState *state, uint64_t *timestamp_ms,
+                                       uint32_t *generation) {
   pbl_sensing_lock(ACCEL);
 
   uint32_t result = state->num_samples;
@@ -601,9 +538,8 @@ PBL_SYSCALL(uint32_t, sys_accel_manager_get_num_samples, (VAL, AccelManagerState
   return result;
 }
 
-PBL_SYSCALL(bool, sys_accel_manager_consume_samples, (VAL, AccelManagerState *, state),
-            (VAL, uint32_t, samples), (VAL, uint32_t, generation), (OUT, bool *, more)) {
-  prv_assert_state_from_user(state, from_user);
+bool accel_manager_consume_samples(AccelManagerState *state, uint32_t samples, uint32_t generation,
+                                   bool *more) {
   bool success = true;
   pbl_sensing_lock(ACCEL);
 
@@ -697,15 +633,13 @@ static void prv_shake_detected(IMUCoordinateAxis axis, int32_t direction) {
   PBL_LOG_DBG("Shake detected; axis=%d, direction=%" PRId32, axis, direction);
 #endif
 
-  PebbleEvent e = {
-    .type = PEBBLE_ACCEL_SHAKE_EVENT,
-    .accel_tap = {
-      .axis = axis,
-      .direction = direction,
-    },
-  };
-
-  event_put(&e);
+  pbl_wire_publish(&accel_shake_chan, accel_tap_pack(axis, direction));
+  pbl_sensing_lock(ACCEL);
+  const bool motion_backlight = s_motion_backlight_subscribed;
+  pbl_sensing_unlock(ACCEL);
+  if (motion_backlight) {
+    pbl_wire_publish(&accel_motion_backlight_chan, accel_tap_pack(axis, direction));
+  }
 
   PBL_ANALYTICS_ADD(accel_shake_count, 1);
 }
@@ -716,15 +650,7 @@ static void prv_double_tap_detected(IMUCoordinateAxis axis, int32_t direction) {
     return;
   }
 
-  PebbleEvent e = {
-    .type = PEBBLE_ACCEL_DOUBLE_TAP_EVENT,
-    .accel_tap = {
-      .axis = axis,
-      .direction = direction,
-    },
-  };
-
-  event_put(&e);
+  pbl_wire_publish(&accel_double_tap_chan, accel_tap_pack(axis, direction));
 
   PBL_ANALYTICS_ADD(accel_double_tap_count, 1);
 }
@@ -771,6 +697,84 @@ static void prv_event_work(struct pbl_work *work) {
   }
 }
 
+PBL_SYSCALL(int, sys_accel_manager_peek, (OUT, AccelData *, accel_data)) {
+  return accel_manager_peek(accel_data);
+}
+
+PBL_SYSCALL(AccelManagerState *, sys_accel_manager_data_subscribe, (VAL, AccelSamplingRate, rate),
+            (VAL, AccelDataReadyCallback, data_cb), (VAL, void *, context),
+            (VAL, PebbleTask, handler_task)) {
+  // Callbacks on Main or the system work queues would run user code privileged
+  if (from_user) {
+    if (data_cb == nullptr) {
+      pbl_syscall_fail();
+    }
+    handler_task = pebble_task_get_current();
+
+    if (!accel_manager_is_supported_rate(rate)) {
+      rate = ACCEL_SAMPLING_25HZ;
+    }
+  }
+
+  return accel_manager_data_subscribe(rate, data_cb, context, handler_task);
+}
+
+PBL_SYSCALL(bool, sys_accel_manager_data_unsubscribe, (VAL, AccelManagerState *, state)) {
+  if (from_user && !accel_manager_is_task_subscription(state, pebble_task_get_current())) {
+    pbl_syscall_fail();
+  }
+
+  return accel_manager_data_unsubscribe(state);
+}
+
+PBL_SYSCALL(int, sys_accel_manager_set_sampling_rate, (VAL, AccelManagerState *, state),
+            (VAL, AccelSamplingRate, rate)) {
+  if (from_user && !accel_manager_is_task_subscription(state, pebble_task_get_current())) {
+    pbl_syscall_fail();
+  }
+
+  return (accel_manager_set_sampling_rate(state, rate) == 0) ? 0 : -1;
+}
+
+PBL_SYSCALL(int, sys_accel_manager_set_sample_buffer, (VAL, AccelManagerState *, state),
+            (VAL, AccelRawData *, buffer), (VAL, uint32_t, samples_per_update)) {
+  if (from_user) {
+    if (!accel_manager_is_task_subscription(state, pebble_task_get_current())) {
+      pbl_syscall_fail();
+    }
+
+    // A batch size of 0 never writes the buffer, so it's neither checked nor kept
+    if (samples_per_update > 0 &&
+        samples_per_update <= accel_manager_get_max_samples_per_update()) {
+      pbl_syscall_verify_user(buffer, samples_per_update * sizeof(AccelRawData));
+    }
+  }
+
+  return (accel_manager_set_sample_buffer(state, buffer, samples_per_update) == 0) ? 0 : -1;
+}
+
+PBL_SYSCALL(uint32_t, sys_accel_manager_get_max_samples_per_update) {
+  return accel_manager_get_max_samples_per_update();
+}
+
+PBL_SYSCALL(uint32_t, sys_accel_manager_get_num_samples, (VAL, AccelManagerState *, state),
+            (OUT, uint64_t *, timestamp_ms), (OUT, uint32_t *, generation)) {
+  if (from_user && !accel_manager_is_task_subscription(state, pebble_task_get_current())) {
+    pbl_syscall_fail();
+  }
+
+  return accel_manager_get_num_samples(state, timestamp_ms, generation);
+}
+
+PBL_SYSCALL(bool, sys_accel_manager_consume_samples, (VAL, AccelManagerState *, state),
+            (VAL, uint32_t, samples), (VAL, uint32_t, generation), (OUT, bool *, more)) {
+  if (from_user && !accel_manager_is_task_subscription(state, pebble_task_get_current())) {
+    pbl_syscall_fail();
+  }
+
+  return accel_manager_consume_samples(state, samples, generation, more);
+}
+
 #if UNITTEST
 /*
  * Helper routines strictly for unit tests
@@ -791,8 +795,8 @@ void test_accel_manager_reset(void) {
   pbl_sensing_client_remove(&s_event_client);
   pbl_sensing_suspend(ACCEL, false);
   s_data_subscribers = nullptr;
-  s_shake_subscribers_count = 0;
-  s_double_tap_subscribers_count = 0;
+  s_shake_tasks = 0;
+  s_double_tap_tasks = 0;
   s_motion_backlight_subscribed = false;
   s_shake_sensitivity_percent = 100;
   s_shake_sensitivity_set = false;
@@ -804,6 +808,10 @@ void test_accel_manager_reset(void) {
 
 #endif
 #else  // !CONFIG_SENSOR_ACCEL
+PBL_WIRE_USER_CHANNEL_DEFINE(accel_shake_chan);
+PBL_WIRE_USER_CHANNEL_DEFINE(accel_double_tap_chan);
+PBL_WIRE_CHANNEL_DEFINE(accel_motion_backlight_chan);
+
 void accel_manager_set_rotated(bool rotated) {
 }
 

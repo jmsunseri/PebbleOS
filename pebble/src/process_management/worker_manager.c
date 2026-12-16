@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <pebble/core/event_loop.h>
 #include <pebble/process_management/process_loader.h>
 #include <pebble/process_management/process_manager.h>
 #include <pebble/process_management/process_runtime.h>
@@ -25,7 +26,7 @@
 #include <pebble/services/speaker/speaker_service.h>
 #include <pebble/services/vibe_pattern.h>
 #include <pebble/shell/prefs.h>
-#include <pebble/syscall/syscall.h>
+#include <pebble/syscalls.h>
 
 // FreeRTOS stuff
 
@@ -35,12 +36,13 @@
 
 #if defined(CONFIG_SHELL) && defined(CONFIG_APP_INSTALL)
 #include <pbl/shell/shell.h>
+#include <pbl/wire/wire.h>
 #endif
 
-#define MAX_TO_WORKER_EVENTS 8
+#define MAX_TO_WORKER_CALLS 8
 static ProcessContext s_worker_task_context;
 static void *s_worker_stack_top;
-static PBL_MSGQ_DEFINE(s_to_worker_event_queue, sizeof(PebbleEvent), MAX_TO_WORKER_EVENTS);
+static PBL_MSGQ_DEFINE(s_to_worker_queue, sizeof(struct pbl_task_call), MAX_TO_WORKER_CALLS);
 
 extern char __WORKER_RAM__[];
 extern char __WORKER_RAM_end__[];
@@ -158,7 +160,8 @@ bool worker_manager_launch_new_worker_with_args(const PebbleProcessMd *app_md, c
   }
 
   process_manager_init_context(&s_worker_task_context, app_md, args);
-  s_worker_task_context.to_process_event_queue = &s_to_worker_event_queue;
+  pbl_msgq_purge(&s_to_worker_queue);
+  s_worker_task_context.to_process_queue = &s_to_worker_queue;
 
   // Set up the worker's memory and load the binary into it.
   const size_t worker_segment_size = prv_get_worker_segment_size(app_md);
@@ -275,7 +278,7 @@ void worker_manager_handle_remove_current_worker(void) {
 }
 // ------------------------------------------------------------------------------------------------
 void worker_manager_close_current_worker(bool gracefully) {
-  // This method can be called as a result of receiving a PEBBLE_PROCESS_KILL_EVENT notification
+  // This method can be called as a result of a queued process close
   // from an app, telling us that it just finished it's deinit.
 
   // Shouldn't be called from app. Use process_manager_put_kill_process_event() instead.
@@ -359,17 +362,23 @@ ProcessContext *worker_manager_get_task_context(void) {
 }
 
 // ------------------------------------------------------------------------------------------------
+PBL_WIRE_CHANNEL_DEFINE(worker_launch_chan);
+
+static void prv_launch_on_main(void *data) {
+  const AppInstallId id = (AppInstallId)(uintptr_t)data;
+  if (!app_install_is_worker_running(id)) {
+    process_manager_launch_process(&(ProcessLaunchConfig){
+      .id = id,
+      .worker = true,
+    });
+  }
+}
+
 void worker_manager_put_launch_worker_event(AppInstallId id) {
   PBL_ASSERTN(id != INSTALL_ID_INVALID);
 
-  PebbleEvent e = {
-    .type = PEBBLE_WORKER_LAUNCH_EVENT,
-    .launch_app = {
-      .id = id,
-    },
-  };
-
-  event_put(&e);
+  main_work_call(prv_launch_on_main, (void *)(uintptr_t)id);
+  pbl_wire_publish(&worker_launch_chan, (void *)(uintptr_t)id);
 }
 
 // ------------------------------------------------------------------------------------------------

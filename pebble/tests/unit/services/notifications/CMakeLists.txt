@@ -7,6 +7,11 @@ pebble_unit_test(test_alerts_preferences
     pebble/src/services/notifications/alerts_preferences.c
 )
 
+pebble_unit_test(test_notifications
+  SOURCES
+    pebble/src/services/notifications/notifications.c
+)
+
 pebble_unit_test(test_notification_storage
   MODULES pfs timeline_item time rand
   SOURCES
@@ -23,8 +28,7 @@ pebble_unit_test(test_ancs_notifications
     pebble/src/services/notifications/ancs/ancs_item.c
     pebble/src/services/notifications/ancs/ancs_phone_call.c
     pebble/src/services/phone_call/util.c
-    pebble/src/subsys/graphics/fonts/codepoint.c
-    pebble/tests/unit/support/fakes/fake_events.c
+    pebble/subsys/graphics/fonts/codepoint.c
 )
 
 pebble_unit_test(test_ancs_notifications_util
@@ -62,7 +66,6 @@ pebble_unit_test(test_ancs
     pebble/src/services/notifications/ancs/ancs.c
     pebble/src/services/notifications/ancs/ancs_app_name_storage.c
     subsys/bluetooth/clients/ancs/ancs.c
-    pebble/tests/unit/support/fakes/fake_events.c
     tests/unit/support/fakes/fake_gattc_service.c
     pebble/tests/unit/support/fakes/fake_kernel_services_notifications.c
     tests/unit/support/fakes/fake_rtc.c

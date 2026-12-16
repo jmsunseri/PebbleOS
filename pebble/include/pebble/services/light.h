@@ -5,6 +5,8 @@
 
 #include <stdint.h>
 
+#include <pbl/wire/wire.h>
+
 #include <pebble/core/pebble_tasks.h>
 #include <pebble/shell/prefs.h>
 
@@ -142,6 +144,12 @@ void light_enable_interaction(void);
 void light_reset_user_controlled_by_task(PebbleTask task);
 
 /**
+ * @ingroup services_light
+ * @brief Return to the normal state machine, light on timed, if light_enable() forced the light.
+ */
+void light_reset_to_timed_mode(void);
+
+/**
  * @brief Tint the backlight LED to a packed 24-bit RGB value.
  *
  * The override lasts until light_set_system_color() is called; the app manager calls it on app
@@ -231,6 +239,12 @@ uint8_t light_get_current_brightness_percent(void);
  *         fading out). Returns false only when the backlight is fully off.
  */
 bool light_is_on(void);
+
+/**
+ * @ingroup services_light
+ * @brief Published when the backlight turns on or off, with the new state as a bool datum.
+ */
+PBL_WIRE_CHANNEL_DECLARE(backlight_chan);
 
 /**
  * @ingroup services_light

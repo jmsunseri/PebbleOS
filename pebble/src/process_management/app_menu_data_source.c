@@ -17,7 +17,7 @@
 #include <pebble/process_management/app_menu_data_source.h>
 #include <pebble/process_management/process_manager.h>
 #include <pebble/services/process_management/app_order_storage.h>
-#include <pebble/syscall/syscall.h>
+#include <pebble/syscalls.h>
 #include <resource/resource_ids.auto.h>
 
 static void add_app_with_install_id(const AppInstallEntry *entry, AppMenuDataSource *source);
@@ -206,8 +206,7 @@ void prv_send_callback_to_app(AppMenuDataSource *data_source, AppInstallId insta
     .source = data_source,
     .event_type = event_type,
   };
-  process_manager_send_callback_event_to_process(PebbleTask_App, prv_handle_app_event,
-                                                 install_data);
+  process_manager_call(PebbleTask_App, prv_handle_app_event, install_data);
 }
 
 //! Must be run from the app task

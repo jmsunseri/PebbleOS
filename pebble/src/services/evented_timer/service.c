@@ -11,12 +11,12 @@
 #include <pbl/logging/logging.h>
 #include <pbl/util/misc.h>
 
-#include <pebble/core/events.h>
+#include <pebble/core/event_loop.h>
 #include <pebble/core/pebble_tasks.h>
 #include <pebble/process_management/app_manager.h>
 #include <pebble/process_management/process_manager.h>
 #include <pebble/services/evented_timer.h>
-#include <pebble/syscall/syscall.h>
+#include <pebble/syscalls.h>
 
 PBL_LOG_MODULE_DEFINE(service_evented_timer, CONFIG_SERVICE_EVENTED_TIMER_LOG_LEVEL);
 
@@ -92,33 +92,17 @@ static void prv_release_timer(EventedTimer *timer) {
   }
 }
 
-//! Retrieves details for a given timer handle and copies them out to user supplied memory.
-//! This gets executed on the client's task and is called directly from the callback we put onto the
-//! client task's event queue.
-//! It accesses the privileged contents of the timer from the client's unprivileged task.
-//! This call removes the timer from the timer list and releases it before returning unless it is a
-//! repeating timer.
-PBL_SYSCALL(void, sys_evented_timer_consume, (VAL, uint32_t, timer_id),
-            (OUT, EventedTimerCallback *, out_cb), (OUT, void **, out_cb_data)) {
+static void prv_consume(EventedTimerID timer_id, const PebbleTask *task,
+                        EventedTimerCallback *out_cb, void **out_cb_data) {
   pbl_mutex_lock(&s_mutex, PBL_FOREVER);
 
   EventedTimer *timer = prv_find_timer(timer_id);
 
   // It's possible that the client made a call to delete the timer just
-  // after the timer executed (from the timer  task) and posted the PEBBLE_CALLBACK_EVENT
+  // after the timer executed (from the timer  task) and queued the call
   // to the client's event queue. In this case, the timer will no
   // longer be in our timers list by the time the event arrives and gets processed here.
-  if (!timer) {
-    pbl_mutex_unlock(&s_mutex);
-    *out_cb = 0;
-    return;
-  }
-
-  // Only allow consuming a timer that belongs to the calling task. Without this
-  // check an unprivileged app could probe timer IDs to find a system timer and
-  // read back its kernel callback pointer + data (KASLR-defeating info leak),
-  // and additionally cancel that timer (DoS).
-  if (from_user && timer->target_task != pebble_task_get_current()) {
+  if (!timer || (task && timer->target_task != *task)) {
     pbl_mutex_unlock(&s_mutex);
     *out_cb = 0;
     return;
@@ -133,8 +117,35 @@ PBL_SYSCALL(void, sys_evented_timer_consume, (VAL, uint32_t, timer_id),
   pbl_mutex_unlock(&s_mutex);
 }
 
+void evented_timer_consume(EventedTimerID timer, EventedTimerCallback *out_cb, void **out_cb_data) {
+  prv_consume(timer, nullptr, out_cb, out_cb_data);
+}
+
+void evented_timer_consume_for_task(EventedTimerID timer, PebbleTask task,
+                                    EventedTimerCallback *out_cb, void **out_cb_data) {
+  prv_consume(timer, &task, out_cb, out_cb_data);
+}
+
+//! This gets executed on the client's task and is called directly from the callback we put onto the
+//! client task's event queue.
+//! It accesses the privileged contents of the timer from the client's unprivileged task.
+//! This call removes the timer from the timer list and releases it before returning unless it is a
+//! repeating timer.
+PBL_SYSCALL(void, sys_evented_timer_consume, (VAL, uint32_t, timer_id),
+            (OUT, EventedTimerCallback *, out_cb), (OUT, void **, out_cb_data)) {
+  // Only allow consuming a timer that belongs to the calling task. Without this
+  // check an unprivileged app could probe timer IDs to find a system timer and
+  // read back its kernel callback pointer + data (KASLR-defeating info leak),
+  // and additionally cancel that timer (DoS).
+  if (from_user) {
+    evented_timer_consume_for_task(timer_id, pebble_task_get_current(), out_cb, out_cb_data);
+  } else {
+    evented_timer_consume(timer_id, out_cb, out_cb_data);
+  }
+}
+
 //! Wrapper for the user supplied callback. We installed this callback by posting a
-//! PEBBLE_CALLBACK_EVENT to the client's event queue. This gets executed on the target task.
+//! call to the client's queue. This gets executed on the target task.
 static void prv_evented_timer_event_callback(void *data) {
   // Note this may be running on the app task, so we have to jump through hoops to read kernel
   // memory.
@@ -176,21 +187,13 @@ static void prv_work(struct pbl_work *work) {
 
   pbl_mutex_unlock(&s_mutex);
 
-  PebbleEvent e = {
-    .type = PEBBLE_CALLBACK_EVENT,
-    .callback = {
-      .callback = prv_evented_timer_event_callback,
-      .data = (void *)id,
-    }
-  };
-
   switch (target_task) {
     case PebbleTask_Main:
-      event_put(&e);
+      main_work_call(prv_evented_timer_event_callback, (void *)id);
       break;
     case PebbleTask_App:
     case PebbleTask_Worker:
-      process_manager_send_event_to_process(target_task, &e);
+      process_manager_call(target_task, prv_evented_timer_event_callback, (void *)id);
       break;
     default:
       pbl_panic("Invalid task %s", pebble_task_get_name(pebble_task_get_current()));

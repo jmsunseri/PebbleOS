@@ -1,6 +1,8 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <errno.h>
+
 #include <pbl/analytics/analytics.h>
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/debug.h>
@@ -13,12 +15,15 @@
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
 #include <pbl/util/misc.h>
+#include <pbl/wire/wire.h>
 
 #include <pebble/applib/accel_service_private.h>
 #include <pebble/applib/app_logging.h>
 #include <pebble/applib/platform.h>
 #include <pebble/apps/system/app_fetch_ui.h>
+#include <pebble/core/main_queue.h>
 #include <pebble/core/pebble_tasks.h>
+#include <pebble/core/task_domains.h>
 #include <pebble/process_management/app_install_manager.h>
 #include <pebble/process_management/app_manager.h>
 #include <pebble/process_management/pebble_process_md.h>
@@ -30,14 +35,15 @@
 #include <pebble/services/app_cache.h>
 #include <pebble/services/blob_db/app_db.h>
 #include <pebble/services/data_logging/data_logging_service.h>
-#include <pebble/services/event_service.h>
 #include <pebble/services/evented_timer.h>
 #include <pebble/services/hrm/hrm_manager.h>
 #include <pebble/services/persist.h>
+#include <pebble/services/plugin_service.h>
+#include <pebble/services/tick_timer.h>
 #include <pebble/services/touch/touch.h>
 #include <pebble/services/voice/voice.h>
 #include <pebble/shell/normal/watchface.h>
-#include <pebble/syscall/syscall.h>
+#include <pebble/syscalls.h>
 #include <pebble/ui/dialogs/dialog.h>
 #include <pebble/ui/dialogs/expandable_dialog.h>
 #include <pebble/ui/modals/modal_manager.h>
@@ -158,6 +164,8 @@ void pbl_kernel_syscall_exit(void) {
   }
 }
 
+static void prv_send_deinit(PebbleTask task);
+
 // ---------------------------------------------------------------------------------------------
 void process_manager_init(void) {
   pbl_delayed_work_init(&s_app_deinit_timer.work, prv_deinit_timer_fn);
@@ -165,34 +173,29 @@ void process_manager_init(void) {
 }
 
 // -----------------------------------------------------------------------------------------------------------
+static void *prv_close_pack(PebbleTask task, bool gracefully, uint8_t generation) {
+  return (void *)(uintptr_t)(task | ((uint32_t)gracefully << 8) | ((uint32_t)generation << 16));
+}
+
+static void prv_close(void *data) {
+  const uint32_t v = (uint32_t)(uintptr_t)data;
+  process_manager_close_process((PebbleTask)(v & 0xff), (v >> 8) & 1, (v >> 16) & 0xff);
+}
+
 static void prv_put_kill_process_event(PebbleTask task, bool gracefully, uint8_t generation) {
   ProcessContext *context = prv_get_context_for_task(task);
   if (generation != context->generation) {
     return;
   }
 
-  PebbleEvent event = {
-    .type = PEBBLE_PROCESS_KILL_EVENT,
-    .kill = {
-      .gracefully = gracefully,
-      .task = task,
-      .generation = generation,
-    },
-  };
-
-  // When we have decided to exit the app,
-  // it doesn't need to process any queued accel data
-  // or other services before exiting, so clear the to_process_event_queue
-  if (context->to_process_event_queue) {
-    event_queue_cleanup_and_reset(context->to_process_event_queue, task);
+  // The process is about to exit, it doesn't need to handle what is queued for it
+  if (context->to_process_queue) {
+    pbl_msgq_purge(context->to_process_queue);
   }
 
-  // Since the app is about to exit, make sure the next (only)
-  // message on the from app queue is the PEBBLE_APP_KILL_EVENT
-  // to expedite exiting the application
-  event_reset_from_process_queue(task);
-
-  event_put_from_process(task, &event);
+  // Make the close the next (only) call from the process to expedite exiting it
+  main_queue_reset_process(task);
+  main_queue_call_after_process(task, prv_close, prv_close_pack(task, gracefully, generation));
 }
 
 void process_manager_put_kill_process_event(PebbleTask task, bool gracefully) {
@@ -206,7 +209,7 @@ void process_manager_init_context(ProcessContext *context, const PebbleProcessMd
   PBL_ASSERT_TASK(PebbleTask_Main);
 
   PBL_ASSERTN(context->task_handle == nullptr);
-  PBL_ASSERTN(context->to_process_event_queue == nullptr);
+  PBL_ASSERTN(context->to_process_queue == nullptr);
 
   context->app_md = app_md;
 
@@ -335,15 +338,7 @@ void process_manager_launch_process(const ProcessLaunchConfig *config) {
         fetch_args->common.args = &fetch_args->wakeup_info;
       }
 
-      PebbleEvent e = {
-        .type = PEBBLE_APP_FETCH_REQUEST_EVENT,
-        .app_fetch_request = {
-          .id = id,
-          .with_ui = true,
-          .fetch_args = fetch_args,
-        },
-      };
-      event_put(&e);
+      app_manager_fetch_app(id, fetch_args);
       return;
     } else {
       // tell the app cache that we are launching this application.
@@ -496,14 +491,10 @@ bool process_manager_make_process_safe_to_kill(PebbleTask task, bool gracefully)
 
       PBL_LOG_DBG("Attempting to gracefully deinit %s", pebble_task_get_name(task));
 
-      // Send deinit event to app:
-      PebbleEvent deinit_event = {
-        .type = PEBBLE_PROCESS_DEINIT_EVENT,
-      };
-      process_manager_send_event_to_process(task, &deinit_event);
+      prv_send_deinit(task);
 
       // Set a timer to forcefully close the app in 3 seconds if it doesn't respond by then. The app
-      // can respond within 3 seconds by posting a PEBBLE_APP_KILL_EVENT (graceful=true), which will
+      // can respond within 3 seconds by calling sys_process_exit(), which will
       // result in app_manager_close_current_app() being called, which in turn calls this method
       // with graceful = true.
       prv_start_deinit_timer(prv_graceful_close_timeout, task);
@@ -538,15 +529,12 @@ bool process_manager_make_process_safe_to_kill(PebbleTask task, bool gracefully)
       context->closing_state = ProcessRunState_ForceClosing;
       PBL_LOG_DBG("task is privileged, setting the syscall exit trap");
 
-      // Send a DEINIT event to wake up the app if it's blocked waiting for events
-      // (e.g., in sys_get_pebble_event). This allows the syscall to return and
+      // Send a deinit to wake up the process if it's blocked waiting for calls
+      // (e.g., in sys_process_get_call). This allows the syscall to return and
       // trigger pbl_kernel_syscall_exit() which will mark the process
       // as safe to kill.
-      PBL_LOG_DBG("Sending DEINIT event to wake %s from syscall", pebble_task_get_name(task));
-      PebbleEvent deinit_event = {
-        .type = PEBBLE_PROCESS_DEINIT_EVENT,
-      };
-      process_manager_send_event_to_process(task, &deinit_event);
+      PBL_LOG_DBG("Sending deinit to wake %s from syscall", pebble_task_get_name(task));
+      prv_send_deinit(task);
 
       prv_start_deinit_timer(prv_force_close_timeout, task);
     }
@@ -587,6 +575,10 @@ bool process_manager_make_process_safe_to_kill(PebbleTask task, bool gracefully)
 
   // We don't expect someone to resume us.
   pbl_panic("");
+}
+
+PBL_SYSCALL_NORETURN(sys_exit) {
+  process_manager_task_exit();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -656,9 +648,12 @@ void process_manager_process_cleanup(PebbleTask task) {
   accel_service_cleanup_task_session(task);
   animation_service_cleanup(task);
   persist_service_client_close(&context->app_md->uuid);
-  event_reset_from_process_queue(task);
+  main_queue_reset_process(task);
   evented_timer_clear_process_timers(task);
-  event_service_clear_process_subscriptions(task);
+  pbl_wire_domain_clear(pebble_task_wire_domain(task));
+#ifdef CONFIG_SERVICE_PLUGIN_SERVICE
+  plugin_service_clear_task(task);
+#endif
 
 #ifdef CONFIG_SERVICE_HRM
   hrm_manager_process_cleanup(task, context->install_id);
@@ -667,6 +662,7 @@ void process_manager_process_cleanup(PebbleTask task) {
 #ifdef CONFIG_SERVICE_TOUCH
   touch_process_cleanup(task);
 #endif
+  tick_timer_process_cleanup(task);
 
 #ifdef CONFIG_SERVICE_VOICE
   voice_kill_app_session(task);
@@ -688,12 +684,12 @@ void process_manager_process_cleanup(PebbleTask task) {
 
   struct pbl_mutex *send_mutex = prv_get_send_mutex(task);
   pbl_mutex_lock(send_mutex, PBL_FOREVER);
-  struct pbl_msgq *queue = context->to_process_event_queue;
-  context->to_process_event_queue = nullptr;
+  struct pbl_msgq *queue = context->to_process_queue;
+  context->to_process_queue = nullptr;
   pbl_mutex_unlock(send_mutex);
 
   if (queue) {
-    event_queue_cleanup_and_reset(queue, task);
+    pbl_msgq_purge(queue);
   }
 }
 
@@ -735,16 +731,16 @@ static void prv_close_process(PebbleTask task, bool gracefully) {
   }
 }
 
-void process_manager_handle_kill_event(const PebbleKillEvent *kill) {
-  ProcessContext *context = prv_get_context_for_task(kill->task);
+void process_manager_close_process(PebbleTask task, bool gracefully, uint8_t generation) {
+  ProcessContext *context = prv_get_context_for_task(task);
 
-  if (kill->generation != context->generation) {
-    PBL_LOG_DBG("Dropped a kill for an earlier %s", pebble_task_get_name(kill->task));
+  if (generation != context->generation) {
+    PBL_LOG_DBG("Dropped a close for an earlier %s", pebble_task_get_name(task));
     return;
   }
 
-  // A deinit timeout may race with a clean exit and replace its kill
-  prv_close_process(kill->task, kill->gracefully || context->exited);
+  // A deinit timeout may race with a clean exit and replace its close
+  prv_close_process(task, gracefully || context->exited);
 }
 
 uint8_t process_manager_get_generation(PebbleTask task) {
@@ -752,44 +748,58 @@ uint8_t process_manager_get_generation(PebbleTask task) {
 }
 
 // ----------------------------------------------------------------------------------------------
-bool process_manager_send_event_to_process(PebbleTask task, PebbleEvent *e) {
+// Returns -ENOENT when the process has no queue, with the generation the result is for
+static int prv_put(PebbleTask task, const struct pbl_task_call *call, pbl_timeout_t timeout,
+                   uint8_t *generation) {
   ProcessContext *context = prv_get_context_for_task(task);
   struct pbl_mutex *send_mutex = prv_get_send_mutex(task);
 
   pbl_mutex_lock(send_mutex, PBL_FOREVER);
-  if (context->to_process_event_queue == 0) {
+  *generation = context->generation;
+  if (context->to_process_queue == nullptr) {
     pbl_mutex_unlock(send_mutex);
-    PBL_LOG_WRN("Dropped app event! Type: %u", e->type);
-    return false;
+    return -ENOENT;
   }
 
-  // Put on app's own queue:
-  const uint8_t generation = context->generation;
-  const int rc = pbl_msgq_put(context->to_process_event_queue, e, PBL_MSEC(1000));
+  const int rc = pbl_msgq_put(context->to_process_queue, call, timeout);
   pbl_mutex_unlock(send_mutex);
+
+  return rc;
+}
+
+static void prv_send_deinit(PebbleTask task) {
+  const struct pbl_task_call call = {};
+  uint8_t generation;
+  if (prv_put(task, &call, PBL_MSEC(1000), &generation) != 0) {
+    prv_put_kill_process_event(task, false, generation);
+  }
+}
+
+bool process_manager_call(PebbleTask task, pbl_work_call_fn_t fn, void *data) {
+  PBL_ASSERTN(fn != nullptr);
+  const struct pbl_task_call call = {.fn = fn, .data = data};
+  uint8_t generation;
+  const int rc = prv_put(task, &call, PBL_MSEC(1000), &generation);
+  if (rc == -ENOENT) {
+    // Not running, or still loading: there is nothing to close
+    PBL_LOG_WRN("Dropped a call for %s", pebble_task_get_name(task));
+    return false;
+  }
   if (rc != 0) {
-    PBL_LOG_ERR("Failed to send event %u to app! Closing it!", e->type);
-    // We could be called from a timer task callback, so post a kill event rather than call
-    //  process_manager_close_process directly.
+    PBL_LOG_ERR("Failed to call %p on %s! Closing it!", (void *)fn, pebble_task_get_name(task));
+    // We could be called from a timer task callback, so queue the close rather than call
+    // process_manager_close_process directly.
     prv_put_kill_process_event(task, false, generation);
     return false;
   }
-
   return true;
 }
 
-// ----------------------------------------------------------------------------------------------
-void process_manager_send_callback_event_to_process(PebbleTask task, void (*callback)(void *data),
-                                                    void *data) {
-  PBL_ASSERTN(callback != nullptr);
-  PebbleEvent event = {
-    .type = PEBBLE_CALLBACK_EVENT,
-    .callback = {
-      .callback = callback,
-      .data = data,
-    },
-  };
-  process_manager_send_event_to_process(task, &event);
+bool process_manager_try_call(PebbleTask task, pbl_work_call_fn_t fn, void *data) {
+  PBL_ASSERTN(fn != nullptr);
+  const struct pbl_task_call call = {.fn = fn, .data = data};
+  uint8_t generation;
+  return prv_put(task, &call, PBL_NO_WAIT, &generation) == 0;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -845,67 +855,49 @@ size_t process_manager_region_bytes_from(PebbleTask task, const void *buf,
   return end - start;
 }
 
-// -------------------------------------------------------------------------------------------
-PBL_SYSCALL(void, sys_get_pebble_event, (OUT, PebbleEvent *, event)) {
+void process_manager_exit_current_process(void) {
+  const PebbleTask task = pebble_task_get_current();
+
+  main_queue_call_from_process(
+      prv_close, prv_close_pack(task, true, prv_get_context_for_task(task)->generation));
+}
+
+void process_manager_get_current_process_call(struct pbl_task_call *call) {
   // A forced close suspends the task to read its registers. Resuming it ends this wait with
-  // -EINTR and no event, so wait again rather than hand the process an empty event.
-  while (pbl_msgq_get(prv_get_context()->to_process_event_queue, event, PBL_FOREVER) != 0) {
+  // -EINTR and no call, so wait again rather than hand the process an empty call, which would
+  // deinit it.
+  while (pbl_msgq_get(prv_get_context()->to_process_queue, call, PBL_FOREVER) != 0) {
   }
 }
 
-// -------------------------------------------------------------------------------------------
-PBL_SYSCALL(AppLaunchReason, sys_process_get_launch_reason) {
+AppLaunchReason process_manager_get_current_process_launch_reason(void) {
   return prv_get_context()->launch_reason;
 }
 
-// -------------------------------------------------------------------------------------------
-PBL_SYSCALL(ButtonId, sys_process_get_launch_button) {
+ButtonId process_manager_get_current_process_launch_button(void) {
   return prv_get_context()->launch_button;
 }
 
-// -------------------------------------------------------------------------------------------
-PBL_SYSCALL(uint32_t, sys_process_get_launch_args) {
-  if (sys_process_get_launch_reason() != APP_LAUNCH_TIMELINE_ACTION) {
-    return 0;
-  } else {
-    return (uint32_t)(uintptr_t)process_manager_get_current_process_args();
-  }
-}
-
-// -------------------------------------------------------------------------------------------
-PBL_SYSCALL(AppQuickLaunchAction, sys_process_get_quick_launch_action) {
-  if (sys_process_get_launch_reason() != APP_LAUNCH_QUICK_LAUNCH) {
-    return APP_QUICK_LAUNCH_ACTION_NONE;
-  }
-  return (AppQuickLaunchAction)(uintptr_t)process_manager_get_current_process_args();
-}
-
-// -------------------------------------------------------------------------------------------
-PBL_SYSCALL(AppExitReason, sys_process_get_exit_reason) {
+AppExitReason process_manager_get_current_process_exit_reason(void) {
   return prv_get_context()->exit_reason;
 }
 
-// -------------------------------------------------------------------------------------------
-PBL_SYSCALL(void, sys_process_set_exit_reason, (VAL, AppExitReason, exit_reason)) {
-  // Just return if exit_reason is invalid
+void process_manager_set_current_process_exit_reason(AppExitReason exit_reason) {
   if (exit_reason >= NUM_EXIT_REASONS) {
     return;
   }
   prv_get_context()->exit_reason = exit_reason;
 }
 
-// -------------------------------------------------------------------------------------------
-PBL_SYSCALL(void, sys_process_get_wakeup_info, (OUT, WakeupInfo *, info)) {
+void process_manager_get_current_process_wakeup_info(WakeupInfo *info) {
   *info = prv_get_context()->wakeup_info;
 }
 
-// -------------------------------------------------------------------------------------------
-PBL_SYSCALL(const PebbleProcessMd *, sys_process_manager_get_current_process_md) {
+const PebbleProcessMd *process_manager_get_current_process_md(void) {
   return prv_get_context()->app_md;
 }
 
-// -------------------------------------------------------------------------------------------
-PBL_SYSCALL(ProcessAppSDKType, sys_process_manager_get_current_process_sdk_type) {
+ProcessAppSDKType process_manager_get_current_process_sdk_type(void) {
   const PebbleProcessMd *app_md = prv_get_context()->app_md;
   if (!app_md) {
     return ProcessAppSDKType_System;
@@ -913,19 +905,90 @@ PBL_SYSCALL(ProcessAppSDKType, sys_process_manager_get_current_process_sdk_type)
   return process_metadata_get_app_sdk_type(app_md);
 }
 
+AppInstallId process_manager_get_current_process_id(void) {
+  return prv_get_context()->install_id;
+}
+
+// -------------------------------------------------------------------------------------------
+PBL_SYSCALL(void, sys_process_exit) {
+  process_manager_exit_current_process();
+}
+
+PBL_SYSCALL(void, sys_process_get_call, (OUT, struct pbl_task_call *, call)) {
+  process_manager_get_current_process_call(call);
+}
+
+PBL_SYSCALL(void, sys_current_process_schedule_callback, (VAL, pbl_work_call_fn_t, fn),
+            (VAL, void *, data)) {
+  // The kernel never accesses data, so it needs no check.
+  const PebbleTask task = pebble_task_get_current();
+  PBL_ASSERTN(task == PebbleTask_App || task == PebbleTask_Worker);
+  // A call without a function asks the process to deinit
+  if (from_user && (fn == nullptr)) {
+    pbl_syscall_fail();
+  }
+  process_manager_call(task, fn, data);
+}
+
+// -------------------------------------------------------------------------------------------
+PBL_SYSCALL(AppLaunchReason, sys_process_get_launch_reason) {
+  return process_manager_get_current_process_launch_reason();
+}
+
+// -------------------------------------------------------------------------------------------
+PBL_SYSCALL(ButtonId, sys_process_get_launch_button) {
+  return process_manager_get_current_process_launch_button();
+}
+
+// -------------------------------------------------------------------------------------------
+PBL_SYSCALL(uint32_t, sys_process_get_launch_args) {
+  if (process_manager_get_current_process_launch_reason() != APP_LAUNCH_TIMELINE_ACTION) {
+    return 0;
+  }
+  return (uint32_t)(uintptr_t)process_manager_get_current_process_args();
+}
+
+// -------------------------------------------------------------------------------------------
+PBL_SYSCALL(AppQuickLaunchAction, sys_process_get_quick_launch_action) {
+  if (process_manager_get_current_process_launch_reason() != APP_LAUNCH_QUICK_LAUNCH) {
+    return APP_QUICK_LAUNCH_ACTION_NONE;
+  }
+  return (AppQuickLaunchAction)(uintptr_t)process_manager_get_current_process_args();
+}
+
+// -------------------------------------------------------------------------------------------
+PBL_SYSCALL(AppExitReason, sys_process_get_exit_reason) {
+  return process_manager_get_current_process_exit_reason();
+}
+
+// -------------------------------------------------------------------------------------------
+PBL_SYSCALL(void, sys_process_set_exit_reason, (VAL, AppExitReason, exit_reason)) {
+  process_manager_set_current_process_exit_reason(exit_reason);
+}
+
+// -------------------------------------------------------------------------------------------
+PBL_SYSCALL(void, sys_process_get_wakeup_info, (OUT, WakeupInfo *, info)) {
+  process_manager_get_current_process_wakeup_info(info);
+}
+
+// -------------------------------------------------------------------------------------------
+PBL_SYSCALL(const PebbleProcessMd *, sys_process_manager_get_current_process_md) {
+  return process_manager_get_current_process_md();
+}
+
+// -------------------------------------------------------------------------------------------
+PBL_SYSCALL(ProcessAppSDKType, sys_process_manager_get_current_process_sdk_type) {
+  return process_manager_get_current_process_sdk_type();
+}
+
 // -------------------------------------------------------------------------------------------
 PBL_SYSCALL(bool, sys_process_manager_get_current_process_uuid, (OUT, Uuid *, uuid_out)) {
-  const PebbleProcessMd *app_md = prv_get_context()->app_md;
-  if (!app_md) {
-    return false;
-  }
-  *uuid_out = app_md->uuid;
-  return true;
+  return process_manager_get_uuid(pebble_task_get_current(), uuid_out);
 }
 
 // -------------------------------------------------------------------------------------------
 PBL_SYSCALL(AppInstallId, sys_process_manager_get_current_process_id) {
-  return prv_get_context()->install_id;
+  return process_manager_get_current_process_id();
 }
 
 // -------------------------------------------------------------------------------------------
@@ -936,7 +999,7 @@ PBL_SYSCALL(bool, process_manager_compiled_with_legacy2_sdk) {
   }
 
   const ProcessAppSDKType sdk_type =
-      process_metadata_get_app_sdk_type(sys_process_manager_get_current_process_md());
+      process_metadata_get_app_sdk_type(process_manager_get_current_process_md());
 
   return sdk_type == ProcessAppSDKType_Legacy2x;
 }
@@ -949,7 +1012,7 @@ PBL_SYSCALL(bool, process_manager_compiled_with_legacy3_sdk) {
   }
 
   const ProcessAppSDKType sdk_type =
-      process_metadata_get_app_sdk_type(sys_process_manager_get_current_process_md());
+      process_metadata_get_app_sdk_type(process_manager_get_current_process_md());
 
   return sdk_type == ProcessAppSDKType_Legacy3x;
 }
@@ -964,7 +1027,7 @@ PBL_SYSCALL(bool, process_manager_expects_legacy_tm_gmtoff) {
   // SDK rev 89, the last frozen revision
   const Version last_legacy_version = {.major = 0x5, .minor = 0x56};
   const Version sdk_version =
-      process_metadata_get_sdk_version(sys_process_manager_get_current_process_md());
+      process_metadata_get_sdk_version(process_manager_get_current_process_md());
   return version_compare(sdk_version, last_legacy_version) <= 0;
 }
 
@@ -974,6 +1037,6 @@ PBL_SYSCALL(PlatformType, process_manager_current_platform) {
     return PBL_PLATFORM_TYPE_CURRENT;
   }
 
-  const PebbleProcessMd *const md = sys_process_manager_get_current_process_md();
+  const PebbleProcessMd *const md = process_manager_get_current_process_md();
   return process_metadata_get_app_sdk_platform(md);
 }

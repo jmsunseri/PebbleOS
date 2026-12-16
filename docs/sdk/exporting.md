@@ -6,10 +6,8 @@ build alone does not surface it to apps:
 
 1. **Implement the applib wrapper and syscall** — add the function to the
    appropriate `pebble/src/applib/.../<area>.c/.h`, declare the `sys_*` syscall in
-   `pebble/include/pebble/syscall/syscall.h`, and define it with `PBL_SYSCALL` (see
-   [](#defining-the-syscall)), either in the matching
-   `pebble/src/syscall/<area>_syscalls.c` or alongside the implementation it
-   wraps.
+   `pebble/include/pebble/syscalls.h`, and define it with `PBL_SYSCALL` (see
+   [](#defining-the-syscall)) next to the implementation it wraps.
 2. **Register the symbol** in
    `pebble/tools/generate_native_sdk/exported_symbols.json` under the matching
    group, with an `addedRevision` matching the new SDK revision.
@@ -64,10 +62,11 @@ no kind covers, such as whether a session belongs to the caller, go in the
 body, which gets `bool from_user`: true for a checked call from unprivileged
 code.
 
-The syscalls listed in `pebble/src/syscall/legacy_syscalls.txt` predate
-`PBL_SYSCALL` and still check their arguments by hand with
-`DEFINE_SYSCALL`. The firmware build rejects any other syscall defined that
-way; a converted syscall must also be removed from the list.
+The body only does this boundary work, then calls a kernel function of the
+module, which kernel code may also call directly. The kernel function keeps
+the logic and the state, and never takes `from_user`: it reports misuse, for
+example with an error code, and the body fails an unprivileged caller with
+`pbl_syscall_fail()`.
 
 ## `exported_symbols.json`
 

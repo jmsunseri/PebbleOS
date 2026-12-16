@@ -10,7 +10,6 @@
 #include <pbl/fs/fs.h>
 #include <pbl/util/size.h>
 
-#include <pebble/core/events.h>
 #include <pebble/graphics/ui/action_menu_window_private.h>
 #include <pebble/services/blob_db/ios_notif_pref_db.h>
 #include <pebble/services/blob_db/sync.h>
@@ -43,14 +42,6 @@ void pbl_pp_session_set_responsiveness(struct pbl_pp_session *session,
                                        struct pbl_bt_responsiveness_req *req,
                                        enum pbl_bt_response_time_state state,
                                        uint16_t max_period_secs) {
-  return;
-}
-
-void *event_service_claim_buffer(PebbleEvent *e) {
-  return nullptr;
-}
-
-void event_service_free_claimed_buffer(void *ref) {
   return;
 }
 

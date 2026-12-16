@@ -4,7 +4,7 @@
 #include <pbl/kernel/compiler.h>
 #include <pbl/util/time.h>
 
-#include <pebble/syscall/syscall.h>
+#include <pebble/syscalls.h>
 
 struct pbl_tm *PBL_WEAK sys_localtime_r(const time_t *timep, struct pbl_tm *result) {
   return pbl_gmtime_r(timep, result);
@@ -73,4 +73,12 @@ bool PBL_WEAK action_bar_layer_is_on_right(void) {
 
 bool PBL_WEAK sys_app_is_watchface(void) {
   return false;
+}
+
+PBL_WEAK void sys_current_process_schedule_callback(pbl_work_call_fn_t async_cb, void *ctx) {
+  async_cb(ctx);
+}
+
+PBL_WEAK time_t sys_get_time(void) {
+  return 0;
 }

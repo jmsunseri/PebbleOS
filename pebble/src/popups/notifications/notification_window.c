@@ -16,6 +16,7 @@
 #include <pbl/pp/session.h>
 #include <pbl/util/math.h>
 #include <pbl/util/misc.h>
+#include <pbl/util/size.h>
 #include <pbl/util/testing.h>
 #include <pbl/util/units.h>
 
@@ -921,7 +922,7 @@ static void prv_clear_stale_reminders_timer_cb(struct pbl_work *work) {
       PBL_CONTAINER_OF(work, NotificationWindowData, reminder_watchdog.work);
   // This functionality only exists for popups (modal windows) which currently all
   // run on Main
-  launcher_task_add_callback(prv_clear_stale_reminders, data);
+  main_work_call(prv_clear_stale_reminders, data);
 }
 
 static void prv_setup_reminder_watchdog(NotificationWindowData *data) {
@@ -1435,8 +1436,7 @@ static void prv_imaging_notification_received(uint8_t token, GBitmap *bitmap) {
   if (s_notification_window_data.is_modal) {
     prv_redraw_current_layout(nullptr);
   } else {
-    process_manager_send_callback_event_to_process(PebbleTask_App, prv_redraw_current_layout,
-                                                   nullptr);
+    process_manager_call(PebbleTask_App, prv_redraw_current_layout, nullptr);
   }
 }
 
@@ -1952,48 +1952,80 @@ static void prv_handle_reminder_updated(Uuid *id) {
   }
 }
 
-void notification_window_handle_reminder(PebbleReminderEvent *e) {
-  switch (e->type) {
+void notification_window_handle_reminder(ReminderEventType type, Uuid *id) {
+  switch (type) {
     case ReminderTriggered:
-      prv_handle_notification_added_common(e->reminder_id, NotificationReminder);
+      prv_handle_notification_added_common(id, NotificationReminder);
       break;
     case ReminderRemoved:
-      prv_handle_notification_removed_common(e->reminder_id, NotificationReminder);
+      prv_handle_notification_removed_common(id, NotificationReminder);
       break;
     case ReminderUpdated:
-      prv_handle_reminder_updated(e->reminder_id);
+      prv_handle_reminder_updated(id);
       break;
   }
 }
 
+static void prv_remove_if_stale(Uuid *id, NotificationType type, void *cb_data) {
+  NotificationWindowData *data = cb_data;
+  uint8_t status;
+  if ((type == NotificationMobile) &&
+      (!notification_storage_get_status(id, &status) ||
+       (status & (TimelineItemStatusActioned | TimelineItemStatusDismissed)))) {
+    // The id is freed with its entry
+    Uuid stale_id = *id;
+    prv_remove_notification(data, &stale_id, true /* close am */);
+  }
+}
+
+// Notification changes were lost: drops what was removed or acted upon meanwhile. Notifications
+// added meanwhile are not presented.
+static void prv_handle_notifications_lost(void) {
+  NotificationWindowData *data = &s_notification_window_data;
+  if (!s_in_use) {
+    return;
+  }
+  if (!data->is_modal) {
+    data->notifications_modified = true;
+  } else if (!data->window_frozen) {
+    notifications_presented_list_each(prv_remove_if_stale, data);
+  }
+}
+
 void notification_window_handle_notification(PebbleSysNotificationEvent *e) {
+  if (e->lost) {
+    prv_handle_notifications_lost();
+    return;
+  }
   if (!s_in_use && e->type != NotificationAdded) {
     return;
   }
   switch (e->type) {
     case NotificationActionResult:
-      prv_handle_action_result(e->action_result);
+      if (e->action_result) {
+        prv_handle_action_result(e->action_result);
+      }
       break;
     case NotificationAdded:
-      prv_handle_notification_added_common(e->notification_id, NotificationMobile);
+      prv_handle_notification_added_common(&e->notification_id, NotificationMobile);
       break;
     case NotificationActedUpon:
-      prv_handle_notification_acted_upon(e->notification_id);
+      prv_handle_notification_acted_upon(&e->notification_id);
       break;
     case NotificationRemoved:
-      prv_handle_notification_removed_common(e->notification_id, NotificationMobile);
+      prv_handle_notification_removed_common(&e->notification_id, NotificationMobile);
       break;
   }
 }
 
-void notification_window_handle_dnd_event(PebbleDoNotDisturbEvent *e) {
+void notification_window_handle_dnd_event(bool is_active) {
   if (!s_notification_window_data.is_modal || !s_in_use) {
     return;
   }
 
-  prv_dnd_status_changed(e->is_active);
+  prv_dnd_status_changed(is_active);
 
-  if (e->is_active) {
+  if (is_active) {
     prv_setup_reminder_watchdog(&s_notification_window_data);
   } else {
     prv_cancel_reminder_watchdog(&s_notification_window_data);

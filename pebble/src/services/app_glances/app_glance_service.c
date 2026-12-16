@@ -10,14 +10,14 @@
 #include <pbl/util/uuid.h>
 
 #include <pebble/applib/app_glance.h>
-#include <pebble/applib/event_service_client.h>
-#include <pebble/core/events.h>
 #include <pebble/process_management/app_install_manager.h>
 #include <pebble/process_management/process_manager.h>
+#include <pebble/services/app_cache.h>
 #include <pebble/services/app_glances/app_glance_service.h>
+#include <pebble/services/blob_db/api.h>
 #include <pebble/services/blob_db/app_glance_db.h>
 #include <pebble/services/time.h>
-#include <pebble/syscall/syscall.h>
+#include <pebble/syscalls.h>
 
 //! Return true to continue iteration and false to stop it.
 typedef bool (*SliceForEachCb)(AppGlanceSliceInternal *slice, void *context);
@@ -88,19 +88,7 @@ static bool prv_find_current_glance(AppGlanceSliceInternal *slice, void *context
   return true;
 }
 
-static void prv_glance_event_put(const Uuid *app_uuid) {
-  Uuid *app_uuid_copy = pbl_zalloc_check(sizeof(Uuid));
-  *app_uuid_copy = *app_uuid;
-
-  PebbleEvent e = (PebbleEvent){
-    .type = PEBBLE_APP_GLANCE_EVENT,
-    .app_glance = (PebbleAppGlanceEvent){
-      .app_uuid = app_uuid_copy,
-    },
-  };
-
-  event_put(&e);
-}
+PBL_WIRE_CHANNEL_DEFINE(app_glance_chan);
 
 //////////////////////
 // Event handlers
@@ -108,25 +96,29 @@ static void prv_glance_event_put(const Uuid *app_uuid) {
 // services_normal_init)
 //////////////////////
 
-static void prv_blob_db_event_handler(PebbleEvent *event, void *context) {
-  const PebbleBlobDBEvent *blob_db_event = &event->blob_db;
+static void prv_blob_db_event_handler(void *data, void *context) {
+  struct blob_db_change change;
+  if (!blob_db_get_change(data, &change)) {
+    return;
+  }
+  const PebbleBlobDBEvent *blob_db_event = &change.event;
   const BlobDBId blob_db_id = blob_db_event->db_id;
 
-  if (blob_db_id != BlobDBIdAppGlance) {
+  if (!change.lost && (blob_db_id != BlobDBIdAppGlance)) {
     // We only care about app glance changes
     return;
   }
 
-  prv_glance_event_put((Uuid *)blob_db_event->key);
+  pbl_wire_publish(&app_glance_chan, nullptr);
 }
 
-static void prv_handle_app_cache_event(PebbleEvent *e, void *context) {
-  if (e->app_cache_event.cache_event_type == PebbleAppCacheEvent_Removed) {
-    Uuid app_uuid;
-    app_install_get_uuid_for_install_id(e->app_cache_event.install_id, &app_uuid);
-    app_glance_db_delete_glance(&app_uuid);
-  }
+#ifdef CONFIG_SERVICE_APP_CACHE
+static void prv_handle_app_cache_removed(void *data, void *context) {
+  Uuid app_uuid;
+  app_install_get_uuid_for_install_id((AppInstallId)(intptr_t)data, &app_uuid);
+  app_glance_db_delete_glance(&app_uuid);
 }
+#endif
 
 //////////////////////
 // Public API
@@ -140,17 +132,19 @@ void app_glance_service_init_glance(AppGlance *glance) {
 }
 
 void app_glance_service_init(void) {
-  static EventServiceInfo s_blob_db_event_info = {
-    .type = PEBBLE_BLOBDB_EVENT,
-    .handler = prv_blob_db_event_handler,
+  static struct pbl_wire_subscriber s_blob_db_subscriber = {
+    .chan = &blob_db_chan,
+    .fn = prv_blob_db_event_handler,
   };
-  event_service_client_subscribe(&s_blob_db_event_info);
+  pbl_wire_subscribe(&s_blob_db_subscriber);
 
-  static EventServiceInfo s_app_cache_event_info = {
-    .type = PEBBLE_APP_CACHE_EVENT,
-    .handler = prv_handle_app_cache_event,
+#ifdef CONFIG_SERVICE_APP_CACHE
+  static struct pbl_wire_subscriber s_app_cache_subscriber = {
+    .chan = &app_cache_chan,
+    .fn = prv_handle_app_cache_removed,
   };
-  event_service_client_subscribe(&s_app_cache_event_info);
+  pbl_wire_subscribe(&s_app_cache_subscriber);
+#endif
 }
 
 bool app_glance_service_get_current_slice(const Uuid *app_uuid, AppGlanceSliceInternal *slice_out) {
@@ -188,7 +182,7 @@ cleanup:
   return success;
 }
 
-static AppGlance *prv_copy_user_glance(const AppGlance *glance) {
+AppGlance *app_glance_service_copy_glance(const AppGlance *glance) {
   AppGlance *copy = pbl_malloc(sizeof(*copy));
   if (!copy) {
     return nullptr;
@@ -202,27 +196,31 @@ static AppGlance *prv_copy_user_glance(const AppGlance *glance) {
   return copy;
 }
 
+int app_glance_service_update(const Uuid *uuid, const AppGlance *glance) {
+  int ret = app_glance_db_insert_glance(uuid, glance);
+  if (ret < 0) {
+    return ret;
+  }
+  pbl_wire_publish(&app_glance_chan, nullptr);
+  return 0;
+}
+
 PBL_SYSCALL(bool, sys_app_glance_update, (IN, const Uuid *, uuid),
             (IN_BUF, const AppGlance *, glance, sizeof(*glance))) {
-  AppGlance *user_glance = nullptr;
-
-  if (from_user) {
-    const PebbleProcessMd *md = sys_process_manager_get_current_process_md();
-    if (md == nullptr || !uuid_equal(uuid, &md->uuid)) {
-      pbl_syscall_fail();
-    }
-
-    user_glance = prv_copy_user_glance(glance);
-    if (!user_glance) {
-      return false;
-    }
-    glance = user_glance;
+  if (!from_user) {
+    return app_glance_service_update(uuid, glance) == 0;
   }
 
-  const bool success = (app_glance_db_insert_glance(uuid, glance) == 0);
-  pbl_free(user_glance);
-  if (success) {
-    prv_glance_event_put(uuid);
+  const PebbleProcessMd *md = sys_process_manager_get_current_process_md();
+  if (md == nullptr || !uuid_equal(uuid, &md->uuid)) {
+    pbl_syscall_fail();
   }
+
+  AppGlance *copy = app_glance_service_copy_glance(glance);
+  if (!copy) {
+    return false;
+  }
+  const bool success = (app_glance_service_update(uuid, copy) == 0);
+  pbl_free(copy);
   return success;
 }

@@ -10,15 +10,8 @@ find_package(Git REQUIRED)
 get_filename_component(PEBBLEOS_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 set(DIST "${CMAKE_CURRENT_BINARY_DIR}/dist")
 set(OVERRIDES "${CMAKE_CURRENT_BINARY_DIR}/overrides")
-file(MAKE_DIRECTORY "${DIST}" "${OVERRIDES}/core" "${OVERRIDES}/resource")
+file(MAKE_DIRECTORY "${DIST}" "${OVERRIDES}/resource")
 
-# The browser does not use events; its time ABI differs from the watch's.
-set(EVENTS_HEADER "${PEBBLEOS_ROOT}/pebble/include/pebble/core/events.h")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${EVENTS_HEADER}")
-file(READ "${EVENTS_HEADER}" events)
-string(REPLACE "#if __SIZEOF_POINTER__ == 4"
-  "#if __SIZEOF_POINTER__ == 4 && !defined(__EMSCRIPTEN__)" events "${events}")
-file(CONFIGURE OUTPUT "${OVERRIDES}/core/events.h" CONTENT "${events}" @ONLY)
 file(CONFIGURE OUTPUT "${OVERRIDES}/resource/resource_ids.auto.h"
   CONTENT "#pragma once\n#define RESOURCE_ID_FONT_FALLBACK_INTERNAL 0xffffffff\n" @ONLY)
 
@@ -26,28 +19,28 @@ add_executable(pebble_renderer
   renderer.c
   "${PEBBLEOS_ROOT}/pebble/src/applib/graphics/8_bit/framebuffer.c"
   "${PEBBLEOS_ROOT}/pebble/src/applib/graphics/framebuffer.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/draw/gcolor_definitions.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/draw/gtypes.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/draw/gbitmap.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/draw/gcolor_definitions.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/draw/gtypes.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/draw/gbitmap.c"
   "${PEBBLEOS_ROOT}/pebble/src/applib/graphics/gbitmap_sdk.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/draw/graphics.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/draw/graphics.c"
   "${PEBBLEOS_ROOT}/pebble/src/applib/graphics/context_sdk.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/draw/bitmap.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/draw/gtransform.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/draw/bitblt.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/draw/8_bit/bitblt_private.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/text/render.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/draw/bitmap.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/draw/gtransform.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/draw/bitblt.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/draw/8_bit/bitblt_private.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/text/render.c"
   "${PEBBLEOS_ROOT}/lib/util/utf8_string.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/text/layout.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/text/layout.c"
   "${PEBBLEOS_ROOT}/lib/util/bidi.c"
   "${PEBBLEOS_ROOT}/lib/util/arabic_shaping.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/text/perimeter.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/text/resources.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/draw/private.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/draw/private_raw.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/draw/circle.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/draw/line.c"
-  "${PEBBLEOS_ROOT}/pebble/src/subsys/graphics/fonts/codepoint.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/text/perimeter.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/text/resources.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/draw/private.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/draw/private_raw.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/draw/circle.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/draw/line.c"
+  "${PEBBLEOS_ROOT}/pebble/subsys/graphics/fonts/codepoint.c"
   "${PEBBLEOS_ROOT}/lib/util/keyed_circular_cache.c"
   "${PEBBLEOS_ROOT}/lib/util/math.c"
   "${PEBBLEOS_ROOT}/lib/util/trig.c"

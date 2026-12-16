@@ -7,7 +7,7 @@
 
 #include <pebble/process_management/process_manager.h>
 #include <pebble/process_state/worker_state/worker_state.h>
-#include <pebble/syscall/syscall.h>
+#include <pebble/syscalls.h>
 #include <tinymt32.h>
 
 #if defined(CONFIG_MALLOC_INSTRUMENTATION) && defined(CONFIG_SHELL)
@@ -26,8 +26,6 @@ typedef struct {
   AccelServiceState accel_state;
 
   CompassServiceConfig *compass_config;
-
-  EventServiceInfo event_service_state;
 
   PluginServiceState plugin_service_state;
 
@@ -100,10 +98,6 @@ AccelServiceState *worker_state_get_accel_state(void) {
 
 CompassServiceConfig **worker_state_get_compass_config(void) {
   return &s_worker_state_ptr->compass_config;
-}
-
-EventServiceInfo *worker_state_get_event_service_state(void) {
-  return &s_worker_state_ptr->event_service_state;
 }
 
 PluginServiceState *worker_state_get_plugin_service(void) {

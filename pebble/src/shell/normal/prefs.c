@@ -7,6 +7,7 @@
 #include <errno.h>
 
 #include <pbl/drivers/als.h>
+#include <pbl/kernel/malloc.h>
 #include <pbl/kernel/mutex.h>
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
@@ -43,13 +44,15 @@
 #include <pbl/util/uuid.h>
 
 #include <pebble/core/event_loop.h>
-#include <pebble/core/events.h>
 #include <pebble/services/activity/activity.h>
 #include <pebble/services/activity/activity_insights.h>
 #include <pebble/services/stationary.h>
+#include <pebble/services/tick_timer.h>
 #include <pebble/services/timeline/peek.h>
 
 static PBL_MUTEX_DEFINE(s_mutex);
+
+PBL_WIRE_CHANNEL_DEFINE(prefs_chan);
 
 static bool s_clock_24h = false;
 
@@ -175,7 +178,7 @@ static const BacklightPresetSettings s_backlight_preset_settings[] = {
 #ifdef CONFIG_DYNAMIC_BACKLIGHT
     .dynamic_mode = BacklightDynamicMode_Dim,
 #endif
-    .intensity = BACKLIGHT_INTENSITY_MEDIUM,
+    .intensity = CONFIG_BACKLIGHT_BATTERY_SAVER_INTENSITY,
     .timeout_ms = DEFAULT_BACKLIGHT_TIMEOUT_MS,
     .motion_enabled = true,
     .touch_wake = BacklightTouchWake_DoubleTap,
@@ -338,18 +341,20 @@ static uint16_t s_timeline_peek_before_time_m =
 static uint8_t s_timeline_peek_unsupported_face_mode = TimelinePeekUnsupportedFaceMode_None;
 #endif
 
-#define PREF_KEY_COREDUMP_ON_REQUEST       "coredumpOnRequest"
-#define PREF_KEY_ACCEL_SHAKE_LOG_INFO      "accelShakeLogInfo"
-#define PREF_KEY_VIBE_LOG_INFO             "vibeLogInfo"
-#define PREF_KEY_SETTINGS_DBS_COMPACTED_V1 "settingsDbsCompactedV1"
-#define PREF_KEY_ALS_THRESHOLD_MIGRATED_V1 "alsThresholdMigratedV1"
-#define PREF_KEY_ALS_THRESHOLD_MIGRATED_V2 "alsThresholdMigratedV2"
+#define PREF_KEY_COREDUMP_ON_REQUEST         "coredumpOnRequest"
+#define PREF_KEY_ACCEL_SHAKE_LOG_INFO        "accelShakeLogInfo"
+#define PREF_KEY_VIBE_LOG_INFO               "vibeLogInfo"
+#define PREF_KEY_SETTINGS_DBS_COMPACTED_V1   "settingsDbsCompactedV1"
+#define PREF_KEY_ALS_THRESHOLD_MIGRATED_V1   "alsThresholdMigratedV1"
+#define PREF_KEY_ALS_THRESHOLD_MIGRATED_V2   "alsThresholdMigratedV2"
+#define PREF_KEY_SAVER_INTENSITY_MIGRATED_V1 "lightSaverIntensityMigratedV1"
 static bool s_coredump_on_request_enabled = false;
 static bool s_accel_shake_log_info_enabled = false;
 static bool s_vibe_log_info_enabled = false;
 static bool s_settings_dbs_compacted_v1 = false;
 static bool s_als_threshold_migrated_v1 = false;
 static bool s_als_threshold_migrated_v2 = false;
+static bool s_saver_intensity_migrated_v1 = false;
 #ifdef CONFIG_APP_SCALING
 static uint8_t s_legacy_app_render_mode = 1; // Default to scaled mode
 #endif
@@ -395,12 +400,8 @@ static bool s_music_show_album_art = false;
 static bool prv_set_s_clock_24h(bool *new_value) {
   if (s_clock_24h != *new_value) {
     s_clock_24h = *new_value;
-    // Fire a tick event so watchfaces re-render with the new time format
-    PebbleEvent e = {
-      .type = PEBBLE_TICK_EVENT,
-      .clock_tick.tick_time = pbl_realtime(),
-    };
-    event_put(&e);
+    // Tick now so watchfaces re-render with the new time format
+    tick_timer_notify();
   } else {
     s_clock_24h = *new_value;
   }
@@ -524,15 +525,13 @@ static bool prv_set_s_backlight_motion_enabled(bool *enabled) {
 }
 
 static bool prv_set_s_backlight_touch_wake(uint8_t *wake) {
-  if (*wake != BacklightTouchWake_Off && *wake != BacklightTouchWake_DoubleTap &&
-      *wake != BacklightTouchWake_Tap) {
-    return false;
-  }
-  s_backlight_touch_wake = *wake;
+  const bool valid = *wake == BacklightTouchWake_Off || *wake == BacklightTouchWake_DoubleTap ||
+                     *wake == BacklightTouchWake_Tap;
+  s_backlight_touch_wake = valid ? *wake : BacklightTouchWake_DoubleTap;
 #ifdef CONFIG_TOUCH
-  touch_set_backlight_enabled(*wake != BacklightTouchWake_Off);
+  touch_set_backlight_enabled(s_backlight_touch_wake != BacklightTouchWake_Off);
 #endif
-  return true;
+  return valid;
 }
 
 #ifdef CONFIG_TOUCH
@@ -828,6 +827,7 @@ static bool prv_set_s_activity_prefs_workout_app_opened(uint8_t *version) {
 
 static bool prv_set_s_activity_sleep_algorithm(uint8_t *algorithm) {
   if (*algorithm >= ActivitySleepAlgorithmCount) {
+    s_activity_sleep_algorithm = ActivitySleepAlgorithm_VanHees;
     return false;
   }
   s_activity_sleep_algorithm = *algorithm;
@@ -853,11 +853,10 @@ static bool prv_set_s_alarms_app_opened(uint8_t *version) {
 
 static bool prv_set_s_activity_hr_preferences(HeartRatePreferences *new_settings) {
   if (new_settings->resting_hr > new_settings->elevated_hr ||
-      new_settings->elevated_hr > new_settings->max_hr) {
-    return false;
-  }
-  if (new_settings->zone1_threshold > new_settings->zone2_threshold ||
+      new_settings->elevated_hr > new_settings->max_hr ||
+      new_settings->zone1_threshold > new_settings->zone2_threshold ||
       new_settings->zone2_threshold > new_settings->zone3_threshold) {
+    s_activity_hr_preferences = (HeartRatePreferences)ACTIVITY_HEART_RATE_DEFAULT_PREFERENCES;
     return false;
   }
 
@@ -899,7 +898,7 @@ static void prv_timeline_peek_set_enabled_callback(void *data) {
 
 static bool prv_set_s_timeline_peek_enabled(bool *enabled) {
   s_timeline_peek_enabled = *enabled;
-  launcher_task_add_callback(prv_timeline_peek_set_enabled_callback, nullptr);
+  main_work_call(prv_timeline_peek_set_enabled_callback, nullptr);
   return true;
 }
 
@@ -912,6 +911,7 @@ static bool prv_set_s_timeline_peek_before_time_m(uint16_t *before_time_m) {
 #if TIMELINE_PEEK_WATCHFACE_FIT_SUPPORTED
 static bool prv_set_s_timeline_peek_unsupported_face_mode(uint8_t *mode) {
   if (*mode >= TimelinePeekUnsupportedFaceModeCount) {
+    s_timeline_peek_unsupported_face_mode = TimelinePeekUnsupportedFaceMode_None;
     return false;
   }
   s_timeline_peek_unsupported_face_mode = *mode;
@@ -961,10 +961,16 @@ static bool prv_set_s_als_threshold_migrated_v2(bool *done) {
   return true;
 }
 
+static bool prv_set_s_saver_intensity_migrated_v1(bool *done) {
+  s_saver_intensity_migrated_v1 = *done;
+  return true;
+}
+
 #ifdef CONFIG_APP_SCALING
 static bool prv_set_s_legacy_app_render_mode(uint8_t *mode) {
   if (*mode >= LegacyAppRenderModeCount) {
-    return false; // Invalid value
+    s_legacy_app_render_mode = LegacyAppRenderMode_ScalingNearest;
+    return false;
   }
   s_legacy_app_render_mode = *mode;
   return true;
@@ -1197,6 +1203,8 @@ static void prv_migrate_activity_spo2_prefs(struct pbl_settings_file *file) {
 static void prv_pref_set(const char *key, const void *value, size_t val_len);
 
 void shell_prefs_init(void) {
+  // Loaded from /shellpref below; reset so a re-init reflects flash, not RAM.
+  s_saver_intensity_migrated_v1 = false;
 #ifdef CONFIG_SOC_QEMU_PEBBLE
   s_backlight_intensity = BACKLIGHT_INTENSITY_MAX; // Blinding
 #else
@@ -1255,6 +1263,26 @@ void shell_prefs_init(void) {
   if (s_backlight_preset >= BacklightPresetCount) {
     s_backlight_preset = BacklightPreset_Advanced;
   }
+
+#if CONFIG_BACKLIGHT_BATTERY_SAVER_INTENSITY != BACKLIGHT_INTENSITY_MEDIUM
+  // One-time: Battery Saver used to store BACKLIGHT_INTENSITY_MEDIUM on every
+  // board. Move watches still exactly on the old Saver settings to the board's
+  // Saver cap, so they keep reporting Battery Saver instead of Advanced.
+  if (!s_saver_intensity_migrated_v1) {
+    if (s_backlight_preset == BacklightPreset_BatterySaver &&
+        s_backlight_intensity == BACKLIGHT_INTENSITY_MEDIUM) {
+      s_backlight_intensity = CONFIG_BACKLIGHT_BATTERY_SAVER_INTENSITY;
+      if (backlight_get_preset() == BacklightPreset_BatterySaver) {
+        prv_pref_store(PREF_KEY_BACKLIGHT_INTENSITY, &s_backlight_intensity,
+                       sizeof(s_backlight_intensity));
+      } else {
+        s_backlight_intensity = BACKLIGHT_INTENSITY_MEDIUM;
+      }
+    }
+    const bool migrated = true;
+    prv_pref_set(PREF_KEY_SAVER_INTENSITY_MIGRATED_V1, &migrated, sizeof(migrated));
+  }
+#endif
 
 #if defined(CONFIG_ALS_W1160)
   // One-time: the W1160 scale rework left old-scale ambient thresholds far below
@@ -1464,6 +1492,23 @@ static void prv_apply_synced_backlight_preset(void *unused) {
 // ------------------------------------------------------------------------------------
 // Called from Main when we get a blob DB event. We take this opportunity to update the state
 // of the given pref
+static void prv_pref_updated(const PrefsTableEntry *entry, const uint8_t *key, size_t key_len) {
+  // Call the state update handler in case this pref needs to take other action besides
+  // just updating the global
+  if (!entry->handler(entry->value, entry->value_len)) {
+    // If the handler returns false, that means it reset the global back to the default,
+    // so we should write the new value to the backing
+    prefs_private_write_backing(key, key_len, entry->value, entry->value_len);
+  }
+
+  if (entry->value == &s_backlight_preset) {
+    pbl_sys_work_call(prv_apply_synced_backlight_preset, nullptr);
+  }
+
+  // Notify UI that a preference changed so it can refresh
+  pbl_wire_publish(&prefs_chan, (void *)entry->key);
+}
+
 void prefs_private_handle_blob_db_event(PebbleBlobDBEvent *event) {
   if (event->type != BlobDBEventTypeInsert) {
     return;
@@ -1478,27 +1523,24 @@ void prefs_private_handle_blob_db_event(PebbleBlobDBEvent *event) {
   bool success =
       prefs_private_read_backing(event->key, event->key_len, entry->value, entry->value_len);
   if (success) {
-    // Call the state update handler in case this pref needs to take other action besides
-    // just updating the global
-    if (!entry->handler(entry->value, entry->value_len)) {
-      // If the handler returns false, that means it reset the global back to the default,
-      // so we should write the new value to the backing
-      prefs_private_write_backing(event->key, event->key_len, entry->value, entry->value_len);
-    }
+    prv_pref_updated(entry, event->key, event->key_len);
+  }
+}
 
-    if (entry->value == &s_backlight_preset) {
-      pbl_sys_work_call(prv_apply_synced_backlight_preset, nullptr);
+void prefs_private_handle_blob_db_lost(void) {
+  const PrefsTableEntry *entry = s_prefs_table;
+  for (uint32_t i = 0; i < PBL_ARRAY_SIZE(s_prefs_table); i++, entry++) {
+    // With its terminator, so that the key is not taken for the prefix of another one
+    const uint8_t *key = (const uint8_t *)entry->key;
+    const size_t key_len = strlen(entry->key) + 1;
+    void *value = pbl_malloc_check(entry->value_len);
+    // Only the prefs that changed, not to notify all of them
+    if (prefs_private_read_backing(key, key_len, value, entry->value_len) &&
+        (memcmp(value, entry->value, entry->value_len) != 0)) {
+      memcpy(entry->value, value, entry->value_len);
+      prv_pref_updated(entry, key, key_len);
     }
-
-    // Notify UI that a preference changed so it can refresh
-    PebbleEvent pref_event = {
-      .type = PEBBLE_PREF_CHANGE_EVENT,
-      .pref_change = {
-        .key = entry->key,
-        .key_len = strlen(entry->key) + 1,
-      },
-    };
-    event_put(&pref_event);
+    pbl_free(value);
   }
 }
 
@@ -2049,15 +2091,8 @@ void system_theme_set_content_size(PreferredContentSize content_size) {
   const uint8_t content_size_uint = content_size;
   prv_pref_set(PREF_KEY_SYSTEM_TEXT_SIZE, &content_size_uint, sizeof(content_size_uint));
 
-  // Watch-side sets bypass the blob-db path, so notify subscribed UI here too.
-  PebbleEvent pref_event = {
-    .type = PEBBLE_PREF_CHANGE_EVENT,
-    .pref_change = {
-      .key = PREF_KEY_SYSTEM_TEXT_SIZE,
-      .key_len = sizeof(PREF_KEY_SYSTEM_TEXT_SIZE),
-    },
-  };
-  event_put(&pref_event);
+  // Watch-side sets bypass the blob-db path, so publish to the subscribed UI here too.
+  pbl_wire_publish(&prefs_chan, (void *)PREF_KEY_SYSTEM_TEXT_SIZE);
 }
 
 PreferredContentSize system_theme_get_content_size(void) {

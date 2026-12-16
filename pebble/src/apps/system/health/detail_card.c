@@ -14,12 +14,10 @@
 
 #include <pebble/applib/app_malloc.h>
 #include <pebble/applib/app_timer.h>
-#include <pebble/applib/event_service_client.h>
 #include <pebble/applib/graphics/fonts.h>
 #include <pebble/applib/graphics/text.h>
 #include <pebble/applib/pbl_std/pbl_std.h>
 #include <pebble/applib/platform.h>
-#include <pebble/core/events.h>
 #include <pebble/services/activity/health_util.h>
 #include <pebble/services/time.h>
 #include <pebble/shell/system_theme.h>
@@ -819,7 +817,7 @@ static void prv_content_offset_changed(ScrollLayer *scroll_layer, void *context)
   }
 }
 
-static void prv_dark_mode_change_handler(PebbleEvent *event, void *context) {
+static void prv_dark_mode_change_handler(void *data, void *context) {
   HealthDetailCard *detail_card = context;
   detail_card->bg_color = system_theme_get_bg_color();
   window_set_background_color(&detail_card->window, detail_card->bg_color);
@@ -831,13 +829,13 @@ static void prv_configure(HealthDetailCard *detail_card, const HealthDetailCardC
   }
   detail_card->bg_color = config->bg_follows_theme ? system_theme_get_bg_color() : config->bg_color;
   window_set_background_color(&detail_card->window, detail_card->bg_color);
-  if (config->bg_follows_theme && !detail_card->dark_mode_event_info.handler) {
-    detail_card->dark_mode_event_info = (EventServiceInfo){
-      .type = PEBBLE_DARK_MODE_CHANGE_EVENT,
-      .handler = prv_dark_mode_change_handler,
+  if (config->bg_follows_theme && !detail_card->dark_mode_subscriber.fn) {
+    detail_card->dark_mode_subscriber = (struct pbl_wire_subscriber){
+      .chan = &dark_mode_chan,
+      .fn = prv_dark_mode_change_handler,
       .context = detail_card,
     };
-    event_service_client_subscribe(&detail_card->dark_mode_event_info);
+    pbl_wire_subscribe(&detail_card->dark_mode_subscriber);
   }
   if (config->num_headings) {
     detail_card->num_headings = config->num_headings;
@@ -905,8 +903,8 @@ void health_detail_card_destroy(HealthDetailCard *detail_card) {
   if (!detail_card) {
     return;
   }
-  if (detail_card->dark_mode_event_info.handler) {
-    event_service_client_unsubscribe(&detail_card->dark_mode_event_info);
+  if (detail_card->dark_mode_subscriber.fn) {
+    pbl_wire_unsubscribe(&detail_card->dark_mode_subscriber);
   }
   if (detail_card->feed_timer) {
     app_timer_cancel(detail_card->feed_timer);

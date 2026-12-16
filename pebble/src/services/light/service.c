@@ -22,12 +22,13 @@
 #include <pbl/util/math.h>
 #include <pbl/util/units.h>
 
-#include <pebble/core/events.h>
 #include <pebble/core/low_power.h>
 #include <pebble/core/pebble_tasks.h>
 #include <pebble/services/time.h>
 
 PBL_LOG_MODULE_DEFINE(service_light, CONFIG_SERVICE_LIGHT_LOG_LEVEL);
+
+PBL_WIRE_USER_CHANNEL_DEFINE(backlight_chan);
 
 typedef enum {
   LIGHT_STATE_ON = 1,        // backlight on, no timeouts
@@ -623,13 +624,7 @@ static void prv_change_state(BacklightState new_state) {
   const bool was_on = (old_state != LIGHT_STATE_OFF);
   const bool is_on = (s_light_state != LIGHT_STATE_OFF);
   if (was_on != is_on) {
-    PebbleEvent event = {
-      .type = PEBBLE_BACKLIGHT_EVENT,
-      .backlight = {
-        .is_on = is_on,
-      },
-    };
-    event_put(&event);
+    pbl_wire_publish(&backlight_chan, (void *)(uintptr_t)is_on);
   }
 }
 
@@ -882,7 +877,7 @@ void light_system_color_release(void) {
 #endif
 }
 
-static void prv_light_reset_to_timed_mode(void) {
+void light_reset_to_timed_mode(void) {
   pbl_mutex_lock(&s_mutex, PBL_FOREVER);
 
   if (s_user_controlled_state) {
@@ -966,7 +961,7 @@ PBL_SYSCALL(void, sys_light_enable_respect_settings, (VAL, bool, enable)) {
 }
 
 PBL_SYSCALL(void, sys_light_reset_to_timed_mode) {
-  prv_light_reset_to_timed_mode();
+  light_reset_to_timed_mode();
 }
 
 PBL_SYSCALL(void, sys_light_set_color_rgb888, (VAL, uint32_t, rgb)) {
