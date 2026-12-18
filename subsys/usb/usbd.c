@@ -250,6 +250,9 @@ static int prv_assign_ep(uint8_t index, uint8_t ep) {
     if ((pbl_udc_caps(UDC) & PBL_UDC_CAP_EP_ONE_DIR) != 0U && s_num.eps[!in][n].fn != 0U) {
       continue;
     }
+    if (!pbl_udc_ep_supported(UDC, (uint8_t)(n | (in ? PBL_UDC_EP_IN : 0U)))) {
+      continue;
+    }
 
     s_num.eps[in][n].fn = index + 1U;
     s_num.eps[in][n].ep = ep;

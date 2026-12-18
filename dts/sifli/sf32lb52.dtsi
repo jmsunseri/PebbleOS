@@ -243,6 +243,27 @@
 			reg = <0x5000b000 0x1000>;
 		};
 
+		usbc: usb@50047000 {
+			compatible = "sifli,sf32lb52-usb";
+			reg = <0x50047000 0x1000>;
+			interrupts = <92>;
+			clocks = <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_USBC>;
+			/* 60 MHz kernel clock: clk_hpsys (240 MHz) divided by 4 */
+			assigned-clocks = <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_USBC_K>;
+			assigned-clock-parents = <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_SYS>;
+			assigned-clock-rates = <60000000>;
+			sifli,hpsys-cfg = <&hpsys_cfg>;
+			sifli,fifo-size = <512>;
+			/*
+			 * SF32LB52 fixed endpoint FIFOs: EP1 shared, EP2-4 OUT, EP5-7 IN.
+			 * The masks include endpoint 1 in both directions; the UDC
+			 * one-direction capability keeps it from serving both at once.
+			 */
+			sifli,ep-in-mask = <0xe3>;
+			sifli,ep-out-mask = <0x1f>;
+			status = "disabled";
+		};
+
 		efuse: efuse@5000c000 {
 			compatible = "sifli,sf32lb52-efuse";
 			reg = <0x5000c000 0x1000>;

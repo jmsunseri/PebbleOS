@@ -73,6 +73,13 @@ struct pbl_udc {
   enum pbl_udc_speed max_speed;
   /** Capabilities, as @ref PBL_UDC_CAP_EP_ONE_DIR. */
   uint8_t caps;
+  /**
+   * Endpoint numbers that support IN transfers, or 0 when every endpoint does. Controllers with
+   * endpoints fixed to one direction give which ones can move data in or out.
+   */
+  uint16_t ep_in_mask;
+  /** Endpoint numbers that support OUT transfers, or 0 when every endpoint does. */
+  uint16_t ep_out_mask;
   /** Charger on the connector's VBUS, or NULL when the board does not sense USB power. */
   const struct pbl_charger *vbus_charger;
 };
@@ -93,6 +100,34 @@ int pbl_udc_dev_init(const struct pbl_device *dev);
   static struct pbl_udc_state sym##_udc_state
 
 /**
+ * @brief Initializer of a controller with endpoint direction masks.
+ *
+ * @param sym Symbol of the controller.
+ * @param _name Name.
+ * @param _parent Parent device, or NULL.
+ * @param _ops Driver operations.
+ * @param _num_eps Number of endpoints in each direction.
+ * @param _max_speed Fastest speed, one of @ref pbl_udc_speed.
+ * @param _caps Capabilities, as @ref PBL_UDC_CAP_EP_ONE_DIR, or 0.
+ * @param _vbus_charger Charger on the connector's VBUS, or NULL.
+ * @param _ep_in_mask Endpoint numbers that support IN transfers, or 0 for all.
+ * @param _ep_out_mask Endpoint numbers that support OUT transfers, or 0 for all.
+ */
+#define PBL_UDC_INIT_MASKS(sym, _name, _parent, _ops, _num_eps, _max_speed, _caps, _vbus_charger, \
+                           _ep_in_mask, _ep_out_mask)                                             \
+  {                                                                                               \
+    .dev = PBL_DEVICE_INIT_CLASS(sym, _name, pbl_udc_dev_init, _parent, &pbl_udc_class),          \
+    .ops = (_ops),                                                                                \
+    .state = &sym##_udc_state,                                                                    \
+    .num_eps = (_num_eps),                                                                        \
+    .max_speed = (_max_speed),                                                                    \
+    .caps = (_caps),                                                                              \
+    .ep_in_mask = (_ep_in_mask),                                                                  \
+    .ep_out_mask = (_ep_out_mask),                                                                \
+    .vbus_charger = (_vbus_charger),                                                              \
+  }
+
+/**
  * @brief Initializer of a controller.
  *
  * @param sym Symbol of the controller.
@@ -105,15 +140,7 @@ int pbl_udc_dev_init(const struct pbl_device *dev);
  * @param _vbus_charger Charger on the connector's VBUS, or NULL.
  */
 #define PBL_UDC_INIT(sym, _name, _parent, _ops, _num_eps, _max_speed, _caps, _vbus_charger) \
-  {                                                                                         \
-    .dev = PBL_DEVICE_INIT_CLASS(sym, _name, pbl_udc_dev_init, _parent, &pbl_udc_class),    \
-    .ops = (_ops),                                                                          \
-    .state = &sym##_udc_state,                                                              \
-    .num_eps = (_num_eps),                                                                  \
-    .max_speed = (_max_speed),                                                              \
-    .caps = (_caps),                                                                        \
-    .vbus_charger = (_vbus_charger),                                                        \
-  }
+  PBL_UDC_INIT_MASKS(sym, _name, _parent, _ops, _num_eps, _max_speed, _caps, _vbus_charger, 0U, 0U)
 
 /**
  * @brief Report a bus event, from the controller's interrupt.

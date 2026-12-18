@@ -43,17 +43,22 @@
 #define WAKEUP_IDLE_MS   5U
 #define WAKEUP_RESUME_MS 10U
 
-// SiFli: the USB PHY, in the system configuration block, which also has the analog bandgap
-#define SIFLI_HPSYS_CFG_USBCR   0x3c
-#define SIFLI_USBCR_USB_EN      PBL_BIT(0)
-#define SIFLI_USBCR_DM_PD       PBL_BIT(5)
-#define SIFLI_USBCR_DP_EN       PBL_BIT(6)
-#define SIFLI_HPSYS_CFG_ANAU_CR 0x44
-#define SIFLI_ANAU_CR_EN_BG     PBL_BIT(0)
-#define SIFLI_BANDGAP_US        10U
+// SiFli: the USB PHY, in the system configuration block, which also has the analog bandgap.
+// SF32LB57 and SF32LB52 use different HPSYS configuration layouts.
+#define SIFLI_LB57_HPSYS_CFG_USBCR   0x3c
+#define SIFLI_LB57_HPSYS_CFG_ANAU_CR 0x44
+#define SIFLI_LB52_HPSYS_CFG_USBCR   0x40
+#define SIFLI_LB52_HPSYS_CFG_ANAU_CR 0x88
+#define SIFLI_USBCR_USB_EN           PBL_BIT(0)
+#define SIFLI_USBCR_DM_PD            PBL_BIT(5)
+#define SIFLI_USBCR_DP_EN            PBL_BIT(6)
+#define SIFLI_ANAU_CR_EN_BG          PBL_BIT(0)
+#define SIFLI_BANDGAP_US             10U
 
 // Variants
-#define MUSB_SIFLI PBL_BIT(0)
+#define MUSB_SIFLI_LB57 PBL_BIT(0)
+#define MUSB_SIFLI_LB52 PBL_BIT(1)
+#define MUSB_SIFLI      (MUSB_SIFLI_LB57 | MUSB_SIFLI_LB52)
 
 // Stages of a control transfer on endpoint 0, which the controller sequences itself
 enum prv_ep0 {
@@ -513,6 +518,19 @@ static int prv_fifo_alloc(const struct pbl_udc_musb *m, uint8_t n, uint16_t mps,
   uint16_t room = m->fifo_size - st->fifo_end;
   uint16_t size = FIFO_MIN;
 
+  // SF32LB52 has a fixed 64-byte FIFO per endpoint; its size and address registers are not
+  // configured in software.
+  if ((m->quirks & MUSB_SIFLI_LB52) != 0U) {
+    if (mps > EP_MPS_MAX) {
+      return -EINVAL;
+    }
+    fifo->addr = 0U;
+    fifo->size = EP_MPS_MAX;
+    fifo->two = false;
+    fifo->dpb = false;
+    return 0;
+  }
+
   while (size < mps) {
     size *= 2U;
   }
@@ -548,6 +566,10 @@ static void prv_rx_dpb_set(const struct pbl_udc_musb *m) {
 static void prv_fifo_set(const struct pbl_udc_musb *m, uint8_t n) {
   const struct prv_fifo *fifo = &m->state->fifo[n];
   uint8_t sz = 0U;
+
+  if ((m->quirks & MUSB_SIFLI_LB52) != 0U) {
+    return;
+  }
 
   while ((FIFO_MIN << sz) < fifo->size) {
     sz++;
@@ -898,12 +920,25 @@ static int prv_wakeup(const struct pbl_udc *udc) {
 // valid inputs driven by the controller. The controller runs from its 60 MHz kernel clock, or
 // else from the 48 MHz crystal.
 static void prv_sifli_phy_on(const struct pbl_udc_musb *m, uint64_t rate_mhz) {
-  pbl_modifyl(0U, SIFLI_ANAU_CR_EN_BG, m->syscfg + SIFLI_HPSYS_CFG_ANAU_CR);
+  if ((m->quirks & MUSB_SIFLI_LB52) != 0U) {
+    // SF32LB52 always runs from the 60 MHz kernel clock; its PHY control lives at different
+    // HPSYS_CFG offsets than SF32LB57.
+    pbl_modifyl(0U, SIFLI_ANAU_CR_EN_BG, m->syscfg + SIFLI_LB52_HPSYS_CFG_ANAU_CR);
+    pbl_busy_wait_us(SIFLI_BANDGAP_US);
+    pbl_modifyl(0U, SIFLI_USBCR_DM_PD | SIFLI_USBCR_DP_EN | SIFLI_USBCR_USB_EN,
+                m->syscfg + SIFLI_LB52_HPSYS_CFG_USBCR);
+    pbl_writeb(
+        pbl_readb(m->base + SIFLI_USBC_USBCFG) | SIFLI_USBCFG_AVALID | SIFLI_USBCFG_AVALID_DR,
+        m->base + SIFLI_USBC_USBCFG);
+    return;
+  }
+
+  pbl_modifyl(0U, SIFLI_ANAU_CR_EN_BG, m->syscfg + SIFLI_LB57_HPSYS_CFG_ANAU_CR);
   pbl_busy_wait_us(SIFLI_BANDGAP_US);
   pbl_writeb(rate_mhz == SIFLI_USBC_60M_RATE ? SIFLI_USBC_MODE_60M : SIFLI_USBC_MODE_48M_XTAL,
              m->base + SIFLI_USBC_MODE_48M);
   pbl_modifyl(0U, SIFLI_USBCR_DM_PD | SIFLI_USBCR_DP_EN | SIFLI_USBCR_USB_EN,
-              m->syscfg + SIFLI_HPSYS_CFG_USBCR);
+              m->syscfg + SIFLI_LB57_HPSYS_CFG_USBCR);
   pbl_writeb(pbl_readb(m->base + SIFLI_USBC_USBCFG) | SIFLI_USBCFG_AVALID | SIFLI_USBCFG_AVALID_DR,
              m->base + SIFLI_USBC_USBCFG);
 }
@@ -982,14 +1017,14 @@ static const struct pbl_udc_ops s_ops = {
 #define SIFLI_NUM_EPS 8U
 
 #define PBL_UDC_MUSB_DEFINE(sym, _name, _base, _irq, _quirks, _clk, _pinctrl, _syscfg, _fifo, \
-                            _vbus, ...)                                                       \
+                            _ep_in, _ep_out, _vbus, ...)                                      \
   PBL_UDC_STATE_DEFINE(sym);                                                                  \
   static struct pbl_udc_musb_state sym##_musb_state;                                          \
   PBL_CLK_ASSIGNED_DEFINE(sym##_assigned, __VA_ARGS__);                                       \
   static const struct pbl_pinctrl sym##_musb_pins = PBL_PINCTRL(_pinctrl, nullptr, 0);        \
   PBL_DEVICE_INSTANCE(sym, struct pbl_udc_musb, struct pbl_udc, udc) = {                      \
-    .udc = PBL_UDC_INIT(sym, _name, nullptr, &s_ops, SIFLI_NUM_EPS, PBL_UDC_SPEED_FULL,       \
-                        PBL_UDC_CAP_EP_ONE_DIR, _vbus),                                       \
+    .udc = PBL_UDC_INIT_MASKS(sym, _name, nullptr, &s_ops, SIFLI_NUM_EPS, PBL_UDC_SPEED_FULL, \
+                              PBL_UDC_CAP_EP_ONE_DIR, _vbus, _ep_in, _ep_out),                \
     .base = (_base),                                                                          \
     .irq = (_irq),                                                                            \
     .quirks = (_quirks),                                                                      \
@@ -1002,4 +1037,4 @@ static const struct pbl_udc_ops s_ops = {
   };                                                                                          \
   PBL_IRQ_CONNECT_NUM(_irq, CONFIG_UDC_MUSB_IRQ_PRIO, prv_isr, &sym##_inst, 0)
 
-#include PBL_DT_INSTANCES(sifli_sf32lb57_usb)
+#include PBL_DT_INSTANCES(musb)

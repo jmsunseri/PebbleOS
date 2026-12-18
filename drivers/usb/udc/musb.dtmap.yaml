@@ -1,7 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Core Devices LLC
 # SPDX-License-Identifier: Apache-2.0
 
-compatible: sifli,sf32lb57-usb
+compatible:
+  - sifli,sf32lb52-usb
+  - sifli,sf32lb57-usb
 config: UDC_MUSB
 class: udc
 define: PBL_UDC_MUSB_DEFINE
@@ -11,12 +13,17 @@ args:
   - irq: 0
   - compatible: true
     values:
-      sifli,sf32lb57-usb: MUSB_SIFLI
+      sifli,sf32lb52-usb: MUSB_SIFLI_LB52
+      sifli,sf32lb57-usb: MUSB_SIFLI_LB57
   - clock: 0
   - pinctrl: default
   - reg: 0
     of: sifli,hpsys-cfg
   - prop: sifli,fifo-size
+  - prop: sifli,ep-in-mask
+    default: 0
+  - prop: sifli,ep-out-mask
+    default: 0
   - phandle: vbus-charger
     as: charger
     optional: true
