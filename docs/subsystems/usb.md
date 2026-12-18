@@ -340,6 +340,10 @@ functions after the serial ports take the interfaces after theirs. On the
 MUSB of the SF32LB57, whose seven endpoints besides endpoint 0 each serve
 one direction, two ports take six of them; with more ports than the
 controller has endpoints for, `pbl_usbd_enable()` fails with `-ENOSPC`.
+On the SF32LB52 the endpoint directions are fixed (EP1 shared, EP2–4 OUT,
+EP5–7 IN); the controller's `sifli,ep-in-mask` and `sifli,ep-out-mask`
+properties tell the stack which endpoint numbers it can assign in each
+direction.
 
 A port sends only while the host has it open: the device configured, and DTR
 held by the host, as a terminal does while it has the port open
