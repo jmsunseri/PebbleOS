@@ -55,6 +55,13 @@ pbl_unit_test(test_usbd_numbering_overflow
     ${usbd_defines}
 )
 
+pbl_unit_test(test_usbd_endpoint_masks
+  SOURCES
+    subsys/usb/usbd.c
+  DEFINES
+    ${usbd_defines}
+)
+
 pbl_unit_test(test_usbd_other_speed
   SOURCES
     subsys/usb/usbd.c

@@ -13,6 +13,7 @@
 #include <pbl/kernel/work.h>
 #include <pbl/usb/usb.h>
 #include <pbl/usb/usbd.h>
+#include <pbl/util/bits.h>
 
 #include <pbl_test.h>
 
@@ -26,11 +27,19 @@
 #ifndef FAKE_MAX_SPEED
 #define FAKE_MAX_SPEED PBL_UDC_SPEED_FULL
 #endif
+#ifndef FAKE_EP_IN_MASK
+#define FAKE_EP_IN_MASK 0U
+#endif
+#ifndef FAKE_EP_OUT_MASK
+#define FAKE_EP_OUT_MASK 0U
+#endif
 
 static const struct pbl_udc s_udc = {
   .num_eps = FAKE_NUM_EPS,
   .max_speed = FAKE_MAX_SPEED,
   .caps = FAKE_CAPS,
+  .ep_in_mask = FAKE_EP_IN_MASK,
+  .ep_out_mask = FAKE_EP_OUT_MASK,
 };
 const struct pbl_udc *const UDC = &s_udc;
 
@@ -110,6 +119,20 @@ uint8_t pbl_udc_caps(const struct pbl_udc *udc) {
   return udc->caps;
 }
 
+bool pbl_udc_ep_supported(const struct pbl_udc *udc, uint8_t ep) {
+  uint8_t n = ep & ~PBL_UDC_EP_IN;
+  uint16_t mask = (ep & PBL_UDC_EP_IN) != 0U ? udc->ep_in_mask : udc->ep_out_mask;
+
+  if (n >= udc->num_eps) {
+    return false;
+  }
+  if (n == 0U) {
+    return true;
+  }
+
+  return mask == 0U || (mask & PBL_BIT(n)) != 0U;
+}
+
 void pbl_udc_register(const struct pbl_udc *udc, const struct pbl_udc_callbacks *cb, void *arg) {
   s_cb = cb;
 }
@@ -144,7 +167,7 @@ int pbl_udc_ep_enable(const struct pbl_udc *udc, uint8_t ep, enum pbl_udc_ep_typ
   bool in = (ep & PBL_UDC_EP_IN) != 0U;
   uint8_t n = ep & ~PBL_UDC_EP_IN;
 
-  pbl_test_assert(n < FAKE_NUM_EPS);
+  pbl_test_assert(pbl_udc_ep_supported(udc, ep));
   if (ep == s_ep_refused) {
     return -EINVAL;
   }
