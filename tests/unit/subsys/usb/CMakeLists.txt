@@ -109,3 +109,22 @@ pbl_unit_test(test_usb_test
   DEFINES
     ${usbd_defines}
 )
+
+pbl_unit_test(test_usb_console_imaging
+  SOURCES
+    subsys/usb/usbd.c
+    subsys/usb/cdc_acm.c
+    drivers/uart/uart.c
+    subsys/console/frame.c
+    subsys/console/imaging.c
+    lib/util/base64.c
+    subsys/crc/crc32.c
+  DEFINES
+    ${usbd_defines}
+    CONFIG_CONSOLE_INPUT
+    CONFIG_CONSOLE_IMAGING
+    CONFIG_USB_CDC_ACM_COUNT=1
+    CONFIG_USB_CDC_ACM_TX_BUF_SIZE=1024
+    CONFIG_UART_TX_BUF_SIZE=64
+    "CONFIG_USB_CDC_ACM_NAME=\"Serial port\""
+)
