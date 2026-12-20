@@ -20,6 +20,8 @@
 #include <pebble/process_state/app_state/app_state.h>
 #include <pebble/ui/app_window_stack.h>
 
+#if defined(CONFIG_SENSOR_ACCEL) || defined(CONFIG_SENSOR_MAG)
+
 #define STATUS_STRING_LEN 200
 
 #define TEST_DURATION_MS   5000
@@ -323,3 +325,5 @@ const PebbleProcessMd *mfg_mag_app_get_info(void) {
   return (const PebbleProcessMd *)&s_app_info;
 }
 #endif
+
+#endif /* CONFIG_SENSOR_ACCEL || CONFIG_SENSOR_MAG */

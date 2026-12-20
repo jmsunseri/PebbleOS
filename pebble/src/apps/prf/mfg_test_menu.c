@@ -48,8 +48,12 @@ static const MfgTestMenuEntry s_all_entries[] = {
 #ifdef CONFIG_TOUCH
   {"Touch", MfgTestId_Touch, mfg_touch_app_get_info, SF | FI},
 #endif
+#ifdef CONFIG_BACKLIGHT
   {"Backlight", MfgTestId_Backlight, mfg_backlight_app_get_info, SF | FI},
+#endif
+#ifdef CONFIG_SENSOR_ACCEL
   {"Accelerometer", MfgTestId_Accel, mfg_accel_app_get_info, SF | FI},
+#endif
 #ifdef CONFIG_SENSOR_MAG
   {"Magnetometer", MfgTestId_Mag, mfg_mag_app_get_info, SF | FI},
 #endif
@@ -64,11 +68,15 @@ static const MfgTestMenuEntry s_all_entries[] = {
 #ifdef CONFIG_ALS
   {"ALS", MfgTestId_ALS, mfg_als_app_get_info, SF | FI},
 #endif
+#ifdef CONFIG_HAPTICS
   {"Vibration", MfgTestId_Vibration, mfg_vibration_app_get_info, SF | FI},
+#endif
 #ifdef CONFIG_MFG_HRM_CTR_LEAKAGE
   {"HRM CTR/L", MfgTestId_HrmCtrLeakage, mfg_hrm_ctr_leakage_obelix_app_get_info, SF | FI},
 #endif
+#ifdef CONFIG_CHARGER
   {"Charge", MfgTestId_Charge, mfg_charge_app_get_info, SF | FI},
+#endif
   {"Program Color", MfgTestId_ProgramColor, mfg_program_color_app_get_info, FI},
 };
 

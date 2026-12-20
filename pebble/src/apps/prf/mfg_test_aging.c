@@ -36,6 +36,8 @@
 #include <pebble/process_management/pebble_process_md.h>
 #include <pebble/process_state/app_state/app_state.h>
 
+#if defined(CONFIG_CHARGER) && defined(CONFIG_SENSOR_ACCEL)
+
 #define STATUS_STRING_LEN                240
 #define RECORD_INTERVAL_SEC              60
 #define COMPONENT_TEST_DURATION_SEC      10
@@ -838,3 +840,5 @@ const PebbleProcessMd *mfg_test_aging_app_get_info(void) {
   };
   return (const PebbleProcessMd *)&s_app_info;
 }
+
+#endif /* CONFIG_CHARGER && CONFIG_SENSOR_ACCEL */
