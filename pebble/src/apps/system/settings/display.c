@@ -10,6 +10,9 @@
 #include <string.h>
 
 #include <pbl/drivers/als.h>
+#ifdef CONFIG_DISPLAY_SSD1681_FAST_REFRESH
+#include <pbl/drivers/display/ssd1681.h>
+#endif
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/fatal.h>
 #include <pbl/util/math.h>
@@ -637,6 +640,9 @@ enum SettingsDisplayItem {
 #endif
   SettingsDisplayTextSize,
   SettingsDisplayLanguage,
+#ifdef CONFIG_DISPLAY_SSD1681_FAST_REFRESH
+  SettingsDisplayRefreshMode,
+#endif
 #ifdef CONFIG_APP_SCALING
   SettingsDisplayLegacyAppMode,
 #endif
@@ -717,6 +723,11 @@ static void prv_display_select_click_cb(SettingsCallbacks *context, uint16_t row
     case SettingsDisplayLanguage:
       prv_language_menu_push((SettingsDisplayData *)context);
       break;
+#ifdef CONFIG_DISPLAY_SSD1681_FAST_REFRESH
+    case SettingsDisplayRefreshMode:
+      shell_prefs_set_ssd1681_fast_refresh(!shell_prefs_get_ssd1681_fast_refresh());
+      break;
+#endif
 #ifdef CONFIG_APP_SCALING
     case SettingsDisplayLegacyAppMode:
       prv_legacy_app_mode_menu_push((SettingsDisplayData *)context);
@@ -779,6 +790,13 @@ static void prv_display_draw_row_cb(SettingsCallbacks *context, GContext *ctx,
       title = pbl_i18n_noop("Language");
       subtitle = pbl_i18n_get_lang_name();
       break;
+#ifdef CONFIG_DISPLAY_SSD1681_FAST_REFRESH
+    case SettingsDisplayRefreshMode:
+      title = pbl_i18n_noop("Refresh Mode");
+      subtitle =
+          shell_prefs_get_ssd1681_fast_refresh() ? pbl_i18n_noop("Fast") : pbl_i18n_noop("Normal");
+      break;
+#endif
 #ifdef CONFIG_APP_SCALING
     case SettingsDisplayLegacyAppMode:
       title = pbl_i18n_noop("Legacy Apps");

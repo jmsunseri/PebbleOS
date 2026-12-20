@@ -31,6 +31,10 @@ static_assert(sizeof(PreferredContentSize) == sizeof(s_content_size),
 static uint8_t s_legacy_app_render_mode = 1; // Default to scaled mode
 #endif
 
+#ifdef CONFIG_DISPLAY_SSD1681_FAST_REFRESH
+static bool s_ssd1681_fast_refresh = false;
+#endif
+
 void shell_prefs_init(void) {
   pbl_mutex_lock(&s_mutex, PBL_FOREVER);
   struct pbl_settings_file file = {};
@@ -50,6 +54,12 @@ void shell_prefs_init(void) {
                        sizeof(s_content_size)) != 0) {
     s_content_size = PreferredContentSizeDefault;
   }
+#ifdef CONFIG_DISPLAY_SSD1681_FAST_REFRESH
+  if (pbl_settings_get(&file, PREF_KEY_SSD1681_FAST_REFRESH, sizeof(PREF_KEY_SSD1681_FAST_REFRESH),
+                       &s_ssd1681_fast_refresh, sizeof(s_ssd1681_fast_refresh)) != 0) {
+    s_ssd1681_fast_refresh = false;
+  }
+#endif
   pbl_settings_close(&file);
 cleanup:
   pbl_mutex_unlock(&s_mutex);
@@ -308,6 +318,20 @@ LegacyAppRenderMode shell_prefs_get_legacy_app_render_mode(void) {
 void shell_prefs_set_legacy_app_render_mode(LegacyAppRenderMode mode) {
   uint8_t mode_value = (uint8_t)mode;
   prv_pref_set(PREF_KEY_LEGACY_APP_RENDER_MODE, &mode_value, sizeof(mode_value));
+}
+#endif
+
+#ifdef CONFIG_DISPLAY_SSD1681_FAST_REFRESH
+bool shell_prefs_get_ssd1681_fast_refresh(void) {
+  return s_ssd1681_fast_refresh;
+}
+
+void shell_prefs_set_ssd1681_fast_refresh(bool enabled) {
+  pbl_mutex_lock(&s_mutex, PBL_FOREVER);
+  if (prv_pref_set(PREF_KEY_SSD1681_FAST_REFRESH, &enabled, sizeof(enabled))) {
+    s_ssd1681_fast_refresh = enabled;
+  }
+  pbl_mutex_unlock(&s_mutex);
 }
 #endif
 

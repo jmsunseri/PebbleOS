@@ -295,6 +295,12 @@ bool display_orientation_is_left(void);
 void display_orientation_set_left(bool left);
 #endif
 
+#ifdef CONFIG_DISPLAY_SSD1681_FAST_REFRESH
+// Whether the SSD1681 uses the per-pixel fast refresh mode instead of stock full refreshes.
+bool shell_prefs_get_ssd1681_fast_refresh(void);
+void shell_prefs_set_ssd1681_fast_refresh(bool enabled);
+#endif
+
 GColor shell_prefs_get_theme_highlight_color(void);
 void shell_prefs_set_theme_highlight_color(GColor color);
 

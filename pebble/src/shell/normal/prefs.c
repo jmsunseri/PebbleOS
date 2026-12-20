@@ -7,6 +7,9 @@
 #include <errno.h>
 
 #include <pbl/drivers/als.h>
+#ifdef CONFIG_DISPLAY_SSD1681_FAST_REFRESH
+#include <pbl/drivers/display/ssd1681.h>
+#endif
 #include <pbl/kernel/mutex.h>
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
@@ -352,6 +355,10 @@ static bool s_als_threshold_migrated_v1 = false;
 static bool s_als_threshold_migrated_v2 = false;
 #ifdef CONFIG_APP_SCALING
 static uint8_t s_legacy_app_render_mode = 1; // Default to scaled mode
+#endif
+
+#ifdef CONFIG_DISPLAY_SSD1681_FAST_REFRESH
+static bool s_ssd1681_fast_refresh = false;
 #endif
 
 #define PREF_KEY_THEME_HIGHLIGHT_COLOR "themeHighlightColor"
@@ -967,6 +974,14 @@ static bool prv_set_s_legacy_app_render_mode(uint8_t *mode) {
     return false; // Invalid value
   }
   s_legacy_app_render_mode = *mode;
+  return true;
+}
+#endif
+
+#ifdef CONFIG_DISPLAY_SSD1681_FAST_REFRESH
+static bool prv_set_s_ssd1681_fast_refresh(bool *enabled) {
+  s_ssd1681_fast_refresh = *enabled;
+  (void)pbl_display_ssd1681_set_fast_refresh(DISPLAY, s_ssd1681_fast_refresh);
   return true;
 }
 #endif
@@ -2428,6 +2443,16 @@ LegacyAppRenderMode shell_prefs_get_legacy_app_render_mode(void) {
 void shell_prefs_set_legacy_app_render_mode(LegacyAppRenderMode mode) {
   uint8_t mode_value = (uint8_t)mode;
   prv_pref_set(PREF_KEY_LEGACY_APP_RENDER_MODE, &mode_value, sizeof(mode_value));
+}
+#endif
+
+#ifdef CONFIG_DISPLAY_SSD1681_FAST_REFRESH
+bool shell_prefs_get_ssd1681_fast_refresh(void) {
+  return s_ssd1681_fast_refresh;
+}
+
+void shell_prefs_set_ssd1681_fast_refresh(bool enabled) {
+  prv_pref_set(PREF_KEY_SSD1681_FAST_REFRESH, &enabled, sizeof(enabled));
 }
 #endif
 

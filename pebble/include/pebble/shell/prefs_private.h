@@ -15,6 +15,7 @@
 #define PREF_KEY_CLOCK_24H              "clock24h"
 #define PREF_KEY_DEFAULT_WATCHFACE      "watchface"
 #define PREF_KEY_LEGACY_APP_RENDER_MODE "legacyAppRenderMode"
+#define PREF_KEY_SSD1681_FAST_REFRESH   "ssd1681FastRefresh"
 
 //! Load the preferences from the backing store.
 void shell_prefs_init(void);

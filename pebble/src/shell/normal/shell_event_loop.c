@@ -34,6 +34,10 @@
 #include <pebble/shell/shell_event_loop.h>
 #include <pebble/ui/modals/modal_manager.h>
 
+#ifdef CONFIG_DISPLAY_SSD1681_FAST_REFRESH
+#include <pbl/drivers/display/ssd1681.h>
+#endif
+
 // Force-compact every growable settings DB on first boot after upgrade.
 // Pre-growable-files devices keep their original full-size settings file allocation forever
 // otherwise, which on devices with many installed apps shows up as launcher scroll lag.
@@ -51,6 +55,9 @@ static void prv_maybe_run_settings_dbs_compaction_migration(void) {
 
 void shell_event_loop_init(void) {
   shell_prefs_init();
+#ifdef CONFIG_DISPLAY_SSD1681_FAST_REFRESH
+  (void)pbl_display_ssd1681_set_fast_refresh(DISPLAY, shell_prefs_get_ssd1681_fast_refresh());
+#endif
   dark_mode_updater_init();
   prv_maybe_run_settings_dbs_compaction_migration();
   notification_window_service_init();
