@@ -388,17 +388,20 @@ bool vibe_pattern_enqueue_effect(VibeEffect effect, uint8_t scale) {
 }
 
 void vibe_pattern_hold(uint32_t duration_ms, uint8_t scale) {
-  static struct pbl_haptics_step s_hold_steps[2];
-  static unsigned int s_hold_next;
-  const int32_t strength = s_vibe_strength_default * PBL_MIN(scale, 100) / 100;
   VibePatternOwner owner = VibePatternOwner_Other;
-  struct pbl_haptics_step *step;
 
   if (pebble_task_get_current() == PebbleTask_App) {
     owner = VibePatternOwner_App;
   } else if (pebble_task_get_current() == PebbleTask_Worker) {
     owner = VibePatternOwner_Worker;
   }
+
+#ifdef CONFIG_HAPTICS
+  static struct pbl_haptics_step s_hold_steps[2];
+  static unsigned int s_hold_next;
+  const int32_t strength = s_vibe_strength_default * PBL_MIN(scale, 100) / 100;
+  struct pbl_haptics_step *step;
+#endif
 
   pbl_mutex_lock(&s_vibe_pattern_mutex, PBL_FOREVER);
 
