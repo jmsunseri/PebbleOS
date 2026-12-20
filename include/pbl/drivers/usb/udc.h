@@ -138,6 +138,15 @@ enum pbl_udc_speed pbl_udc_max_speed(const struct pbl_udc *udc);
 uint8_t pbl_udc_caps(const struct pbl_udc *udc);
 
 /**
+ * @brief Whether the controller has endpoint @p ep in the direction it names.
+ *
+ * @param udc Controller.
+ * @param ep Endpoint address, with @ref PBL_UDC_EP_IN for IN.
+ * @return true when the controller supports the endpoint and direction.
+ */
+bool pbl_udc_ep_supported(const struct pbl_udc *udc, uint8_t ep);
+
+/**
  * @brief Take what the controller reports.
  *
  * @param udc Controller.

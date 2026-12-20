@@ -23,6 +23,8 @@
 #include <pebble/services/light.h>
 #include <pebble/ui/app_window_stack.h>
 
+#ifdef CONFIG_ALS
+
 // ALS pass/fail range (adjust these values based on your test requirements)
 #ifdef CONFIG_BOARD_OBELIX
 #define ALS_MIN_VALUE 600
@@ -237,3 +239,5 @@ const PebbleProcessMd *mfg_als_app_get_info(void) {
   };
   return (const PebbleProcessMd *)&s_ambient_light_info;
 }
+
+#endif /* CONFIG_ALS */

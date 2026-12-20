@@ -4,6 +4,7 @@
 #include <errno.h>
 
 #include <pbl/drivers/usb/udc/driver.h>
+#include <pbl/util/bits.h>
 #include <pbl/util/misc.h>
 
 PBL_DEVICE_CLASS_DEFINE(pbl_udc_class, "udc");
@@ -52,8 +53,22 @@ int pbl_udc_dev_init(const struct pbl_device *dev) {
   return 0;
 }
 
+bool pbl_udc_ep_supported(const struct pbl_udc *udc, uint8_t ep) {
+  uint8_t n = ep & ~PBL_UDC_EP_IN;
+  uint16_t mask = (ep & PBL_UDC_EP_IN) != 0U ? udc->ep_in_mask : udc->ep_out_mask;
+
+  if (n >= udc->num_eps) {
+    return false;
+  }
+  if (n == 0U) {
+    return true;
+  }
+
+  return mask == 0U || (mask & PBL_BIT(n)) != 0U;
+}
+
 static bool prv_ep_valid(const struct pbl_udc *udc, uint8_t ep) {
-  return (ep & ~PBL_UDC_EP_IN) < udc->num_eps;
+  return pbl_udc_ep_supported(udc, ep);
 }
 
 int pbl_udc_init(const struct pbl_udc *udc) {

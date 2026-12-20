@@ -409,6 +409,19 @@ PBL_SHELL_SUBCMD_ADD(sub_battery, chargeopt, nullptr, "Force charging <enable|di
                      prv_cmd_chargeopt, 2, 0);
 #endif
 #else  // !CONFIG_CHARGER
+#include <pbl/util/ratio.h>
+
+PBL_WIRE_USER_CHANNEL_DEFINE(battery_state_chan);
+
+PreciseBatteryChargeState battery_get_precise_charge_state(void) {
+  return (PreciseBatteryChargeState){
+    .charge_percent = pbl_ratio32_from_percent(100),
+    .pct = 100,
+    .is_charging = false,
+    .is_plugged = true,
+  };
+}
+
 void battery_state_init(void) {
 }
 

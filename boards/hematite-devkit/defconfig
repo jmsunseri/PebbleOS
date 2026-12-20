@@ -1,0 +1,5 @@
+# hematite-devkit board configuration (SF32LB52-DevKit-Nano R16N16)
+
+CONFIG_SOC_SF32LB52J=y
+
+CONFIG_UART=y

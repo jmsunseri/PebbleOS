@@ -59,9 +59,11 @@ static void prv_select_tests_fi(int index, void *context) {
   main_work_call(prv_launch_app_cb, (void *)s_last_test_menu);
 }
 
+#if defined(CONFIG_CHARGER) && defined(CONFIG_SENSOR_ACCEL)
 static void prv_select_aging(int index, void *context) {
   main_work_call(prv_launch_app_cb, (void *)mfg_test_aging_app_get_info());
 }
+#endif
 
 static void prv_select_ble_adv(int index, void *context) {
   main_work_call(prv_launch_app_cb, (void *)mfg_adv_app_get_info());
@@ -135,7 +137,9 @@ static size_t prv_create_menu_items(SimpleMenuItem **out_menu_items) {
     {.title = "Device Info", .callback = prv_select_info_qr},
     {.title = "Semi-finished Tests", .callback = prv_select_tests_sf},
     {.title = "Finished Tests", .callback = prv_select_tests_fi},
+#if defined(CONFIG_CHARGER) && defined(CONFIG_SENSOR_ACCEL)
     {.title = "Aging Test", .callback = prv_select_aging},
+#endif
     {.title = "BLE Advertising", .callback = prv_select_ble_adv},
     {.title = "Shutdown", .callback = prv_select_shutdown},
     {.title = "Reset", .callback = prv_select_reset},

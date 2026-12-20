@@ -36,6 +36,8 @@
 #include <pebble/process_management/pebble_process_md.h>
 #include <pebble/process_state/app_state/app_state.h>
 
+#if defined(CONFIG_CHARGER) && defined(CONFIG_SENSOR_ACCEL)
+
 #define STATUS_STRING_LEN                240
 #define RECORD_INTERVAL_SEC              60
 #define COMPONENT_TEST_DURATION_SEC      10
@@ -90,7 +92,9 @@ typedef enum {
 #ifdef CONFIG_SPEAKER
   ComponentAudio,
 #endif
+#ifdef CONFIG_ALS
   ComponentALS,
+#endif
   ComponentVibe,
   NumComponents,
 } ComponentState;
@@ -401,6 +405,7 @@ static void prv_run_component_display(AppData *data) {
       }
       break;
 #endif
+#ifdef CONFIG_ALS
     case ComponentALS: {
       uint32_t level = 0U;
       (void)pbl_als_read(ALS, &level);
@@ -408,6 +413,7 @@ static void prv_run_component_display(AppData *data) {
       snprintf(comp_detail, sizeof(comp_detail), "Level: %" PRIu32, level);
       break;
     }
+#endif
     case ComponentVibe: {
       // Only pulse once at the start of the vibe phase
       if (data->component_elapsed_sec <= 1) {
@@ -834,3 +840,5 @@ const PebbleProcessMd *mfg_test_aging_app_get_info(void) {
   };
   return (const PebbleProcessMd *)&s_app_info;
 }
+
+#endif /* CONFIG_CHARGER && CONFIG_SENSOR_ACCEL */

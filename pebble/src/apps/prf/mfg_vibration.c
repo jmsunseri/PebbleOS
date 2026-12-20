@@ -19,6 +19,8 @@
 #include <pebble/process_state/app_state/app_state.h>
 #include <pebble/ui/app_window_stack.h>
 
+#ifdef CONFIG_HAPTICS
+
 #define VIBE_COUNT               5
 #define FAIL_DISPLAY_S           3
 #define MAX_CALIBRATION_ATTEMPTS 3
@@ -142,3 +144,5 @@ const PebbleProcessMd *mfg_vibration_app_get_info(void) {
   };
   return (const PebbleProcessMd *)&s_app_info;
 }
+
+#endif /* CONFIG_HAPTICS */

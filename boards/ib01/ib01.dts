@@ -1,0 +1,346 @@
+// SPDX-FileCopyrightText: 2026 Industrial Bytes
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+
+/dts-v1/;
+
+#include "sifli/sf32lb52j.dtsi"
+#include "sifli/sf32lb52xud.dtsi"
+#include "ib01-pinctrl.dtsi"
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/input/ti-drv260x.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+
+/ {
+	model = "Industrial Bytes IB-01";
+	compatible = "industrialbytes,ib01", "sifli,sf32lb52j";
+
+	battery: battery {
+		compatible = "simple-battery";
+		constant-charge-current-max-microamp = <100000>;
+		charge-term-current-microamp = <10000>;
+		constant-charge-voltage-max-microvolt = <4200000>;
+		charge-full-design-microamp-hours = <200000>;
+		factory-internal-resistance-micro-ohms = <500000>;
+		ocv-capacity-celsius = <25>;
+		ocv-capacity-table-0 = <4200000 100>, <4150000 95>, <4100000 90>,
+				       <4050000 85>, <4000000 80>, <3950000 75>,
+				       <3900000 70>, <3850000 65>, <3800000 60>,
+				       <3750000 55>, <3700000 50>, <3650000 45>,
+				       <3600000 40>, <3550000 35>, <3500000 30>,
+				       <3450000 25>, <3400000 20>, <3350000 15>,
+				       <3300000 10>, <3250000 5>, <3000000 0>;
+	};
+
+	flash_pwr: regulator-flash {
+		compatible = "regulator-fixed";
+		regulator-name = "flash_3v3";
+		gpios = <&gpio1 21 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-always-on;
+	};
+
+	backlight: backlight {
+		compatible = "pwm-backlight";
+		/* 1 kHz: the LPTIM2 clock is the ~10 kHz LRC10, giving 10 duty steps. */
+		pwms = <&lptim2_pwm 0 1000000 0>;
+	};
+
+	buttons: gpio-keys {
+		compatible = "gpio-keys";
+
+		button-back {
+			label = "Back";
+			gpios = <&gpio1 34 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			linux,code = <KEY_BACK>;
+			debounce-interval = <40>;
+			wakeup-source;
+		};
+
+		button-up {
+			label = "Up";
+			gpios = <&gpio1 2 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			linux,code = <KEY_UP>;
+			debounce-interval = <40>;
+		};
+
+		button-select {
+			label = "Select";
+			gpios = <&gpio1 3 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			linux,code = <KEY_SELECT>;
+			debounce-interval = <40>;
+		};
+
+		button-down {
+			label = "Down";
+			gpios = <&gpio1 4 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			linux,code = <KEY_DOWN>;
+			debounce-interval = <40>;
+		};
+	};
+
+	dmic: dmic {
+		compatible = "dmic-codec";
+		#sound-dai-cells = <0>;
+	};
+
+	mic: sound-mic {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "mic";
+		simple-audio-card,format = "pdm";
+
+		simple-audio-card,cpu {
+			sound-dai = <&pdm1>;
+		};
+
+		simple-audio-card,codec {
+			sound-dai = <&dmic>;
+		};
+	};
+};
+
+&i2c1 {
+	pinctrl-0 = <&i2c1_default>;
+	pinctrl-names = "default";
+	clock-frequency = <400000>;
+	status = "okay";
+
+	pmic: pmic@6b {
+		compatible = "nordic,npm1300";
+		reg = <0x6b>;
+		interrupt-parent = <&gpio1>;
+		interrupts = <26 IRQ_TYPE_EDGE_RISING>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		monitored-battery = <&battery>;
+		system-power-controller;
+		nordic,reduced-charge-voltage-microvolt = <4000000>;
+		nordic,thermistor-ohms = <10000>;
+		nordic,thermistor-beta = <3380>;
+		nordic,thermistor-hot-celsius = <45>;
+		nordic,discharge-current-limit-microamp = <200000>;
+		input-current-limit-microamp = <500000>;
+		nordic,startup-input-current-limit-microamp = <500000>;
+
+		regulators {
+			buck1: BUCK1 {
+				regulator-name = "npm1300_buck1";
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <1800000>;
+				regulator-always-on;
+			};
+
+			buck2: BUCK2 {
+				regulator-name = "npm1300_buck2";
+				regulator-min-microvolt = <3300000>;
+				regulator-max-microvolt = <3300000>;
+				regulator-always-on;
+			};
+		};
+	};
+
+	drv2604: haptics@5a {
+		compatible = "ti,drv2604";
+		reg = <0x5a>;
+		enable-gpios = <&gpio1 1 GPIO_ACTIVE_HIGH>;
+		mode = <DRV260X_LRA_MODE>;
+		vib-rated-mv = <1000>;
+		vib-overdrive-mv = <1050>;
+	};
+};
+
+&i2c2 {
+	pinctrl-0 = <&i2c2_default>;
+	pinctrl-names = "default";
+	clock-frequency = <400000>;
+	dmas = <&dmac1 5 SF32LB52_DMAC1_REQ_I2C2 SF32LB52_DMA_PRIO_HIGH>;
+	dma-names = "rx";
+	status = "okay";
+
+	lsm6dso: imu@6a {
+		compatible = "st,lsm6dso";
+		reg = <0x6a>;
+		interrupt-parent = <&gpio1>;
+		interrupts = <38 IRQ_TYPE_EDGE_RISING>;
+		/* Provisional until the board orientation is verified on hardware. */
+		mount-matrix = "-1", "0", "0",
+			       "0", "1", "0",
+			       "0", "0", "1";
+	};
+};
+
+&psram {
+	vcc-supply = <&buck1>;
+};
+
+&ldo18 {
+	/delete-property/ regulator-pull-down;
+};
+
+&hpsys_rcc {
+	assigned-clocks = <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_PERI>,
+			  <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_DLL1>,
+			  <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_DLL2>,
+			  <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_SYS>,
+			  <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_HCLK>,
+			  <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_PCLK>,
+			  <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_PCLK2>;
+	assigned-clock-parents = <&pmuc SF32LB52_PMUC_CLK_HRC48>, <0>, <0>,
+				 <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_DLL1>,
+				 <0>, <0>, <0>;
+	assigned-clock-rates = <0>, <240000000>, <288000000>, <0>, <240000000>,
+			       <120000000>, <3750000>;
+};
+
+&mpi1 {
+	status = "okay";
+};
+
+&mpi2 {
+	status = "okay";
+	assigned-clocks = <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_MPI2_K>;
+	assigned-clock-parents = <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_DLL2>;
+
+	flash0: flash@0 {
+		compatible = "jedec,spi-nor";
+		reg = <0>;
+		spi-max-frequency = <72000000>;
+		spi-rx-bus-width = <4>;
+		spi-tx-bus-width = <4>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			/* Boot ROM flash table, then the factory calibration data */
+			partition@0 {
+				label = "ptable";
+				reg = <0x0 0x10000>;
+			};
+
+			partition@10000 {
+				label = "code";
+				reg = <0x10000 0x3f0000>;
+			};
+
+			/* Factory data */
+			partition@1ffe000 {
+				label = "mfg-info";
+				reg = <0x1ffe000 0x1000>;
+			};
+		};
+
+		otp {
+			compatible = "user-otp";
+
+			nvmem-layout {
+				compatible = "fixed-layout";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				hw-version@0 {
+					reg = <0x0 0x20>;
+				};
+
+				serial-number@20 {
+					reg = <0x20 0x20>;
+				};
+
+				pcba-serial-number@40 {
+					reg = <0x40 0x20>;
+				};
+
+				soc_config_user: soc-config-user@800 {
+					reg = <0x800 0x100>;
+				};
+
+				soc_config_cust: soc-config-cust@1000 {
+					reg = <0x1000 0x100>;
+				};
+			};
+		};
+	};
+};
+
+&usart1 {
+	pinctrl-0 = <&usart1_default>;
+	pinctrl-names = "default";
+	current-speed = <1000000>;
+	dmas = <&dmac1 0 SF32LB52_DMAC1_REQ_USART1_RX SF32LB52_DMA_PRIO_MEDIUM>;
+	dma-names = "rx";
+	status = "okay";
+};
+
+&pdm1 {
+	pinctrl-0 = <&pdm1_default>;
+	pinctrl-names = "default";
+	dmas = <&dmac1 4 SF32LB52_DMAC1_REQ_PDM1_L SF32LB52_DMA_PRIO_LOW>;
+	dma-names = "rx";
+	status = "okay";
+};
+
+&spi1 {
+	pinctrl-0 = <&spi1_default>;
+	pinctrl-names = "default";
+	cs-gpios = <&gpio1 29 GPIO_ACTIVE_LOW>;
+	status = "okay";
+
+	display: display@0 {
+		compatible = "solomon,ssd1681";
+		reg = <0>;
+		spi-max-frequency = <4000000>;
+		dc-gpios = <&gpio1 5 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio1 6 GPIO_ACTIVE_LOW>;
+		busy-gpios = <&gpio1 7 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&usbc {
+	pinctrl-0 = <&usbc_default>;
+	pinctrl-names = "default";
+	dr_mode = "peripheral";
+	vbus-charger = <&pmic>;
+	status = "okay";
+};
+
+// The system timer, which keeps running in deep sleep
+&lptim1 {
+	status = "okay";
+};
+
+&lptim1_timer {
+	status = "okay";
+};
+
+&lptim2 {
+	status = "okay";
+};
+
+&lptim2_pwm {
+	pinctrl-0 = <&lptim2_default>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&mailbox1 {
+	status = "okay";
+};
+
+&mailbox2 {
+	status = "okay";
+};
+
+&lcpu {
+	status = "okay";
+};
+
+&pmuc {
+	nvmem-cells = <&soc_config_user>, <&soc_config_cust>;
+	nvmem-cell-names = "soc-config-user", "soc-config-cust";
+};
+
+&wdt1 {
+	status = "okay";
+};

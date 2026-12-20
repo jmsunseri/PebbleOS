@@ -3484,6 +3484,20 @@ def test_roles_files_of_a_core_and_variant(tmp_path):
     ]
 
 
+def test_roles_files_of_an_image_variant(tmp_path):
+    paths = dtmap.role_files(
+        tmp_path, "kit", None, tmp_path / "app", image_variant="prf"
+    )
+    names = [path.relative_to(tmp_path).as_posix() for path in paths]
+    assert names == [
+        "boards/kit/roles.yml",
+        "boards/kit/roles.prf.yml",
+        "app/roles.yml",
+        "app/boards/kit.roles.yml",
+        "app/boards/kit_prf.roles.yml",
+    ]
+
+
 @pytest.mark.parametrize(
     "files, revision, core, variant, found",
     [

@@ -1,0 +1,233 @@
+// SPDX-FileCopyrightText: 2026 Industrial Bytes
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+
+/dts-v1/;
+
+#include "sifli/sf32lb52j.dtsi"
+#include "sifli/sf32lb52xud.dtsi"
+#include "hematite-devkit-pinctrl.dtsi"
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+
+/ {
+	model = "SiFli SF32LB52-DevKit-Nano (R16N16)";
+	compatible = "sifli,sf32lb52-nano", "sifli,sf32lb52j";
+
+	xtal32k: clock-32768 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <32768>;
+	};
+
+	buttons: gpio-keys {
+		compatible = "gpio-keys";
+
+		button-back {
+			label = "KEY1";
+			gpios = <&gpio1 34 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>;
+			linux,code = <KEY_BACK>;
+			debounce-interval = <40>;
+			wakeup-source;
+		};
+
+		button-select {
+			label = "KEY2";
+			gpios = <&gpio1 33 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>;
+			linux,code = <KEY_SELECT>;
+			debounce-interval = <40>;
+		};
+	};
+
+	dmic: dmic {
+		compatible = "dmic-codec";
+		#sound-dai-cells = <0>;
+	};
+
+	mic: sound-mic {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "mic";
+		simple-audio-card,format = "pdm";
+
+		simple-audio-card,cpu {
+			sound-dai = <&pdm1>;
+		};
+
+		simple-audio-card,codec {
+			sound-dai = <&dmic>;
+		};
+	};
+};
+
+&ldo18 {
+	/delete-property/ regulator-pull-down;
+	regulator-always-on;
+};
+
+&hpsys_rcc {
+	assigned-clocks = <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_PERI>,
+			  <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_DLL1>,
+			  <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_DLL2>,
+			  <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_SYS>,
+			  <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_HCLK>,
+			  <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_PCLK>,
+			  <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_PCLK2>;
+	assigned-clock-parents = <&pmuc SF32LB52_PMUC_CLK_HRC48>, <0>, <0>,
+				 <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_DLL1>,
+				 <0>, <0>, <0>;
+	assigned-clock-rates = <0>, <240000000>, <288000000>, <0>, <240000000>,
+			       <120000000>, <3750000>;
+};
+
+&mpi1 {
+	status = "okay";
+};
+
+&mpi2 {
+	status = "okay";
+	assigned-clocks = <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_MPI2_K>;
+	assigned-clock-parents = <&hpsys_rcc SF32LB52_HPSYS_RCC_CLK_DLL2>;
+
+	flash0: flash@0 {
+		compatible = "jedec,spi-nor";
+		reg = <0>;
+		spi-max-frequency = <72000000>;
+		spi-rx-bus-width = <4>;
+		spi-tx-bus-width = <4>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			/* Boot ROM flash table, then the factory calibration data */
+			partition@0 {
+				label = "ptable";
+				reg = <0x0 0x10000>;
+			};
+
+			partition@10000 {
+				label = "code";
+				reg = <0x10000 0xfed000>;
+			};
+
+			/* Factory data */
+			partition@ffe000 {
+				label = "mfg-info";
+				reg = <0xffe000 0x1000>;
+			};
+		};
+
+		/*
+		 * The PY25Q128HA has three 1 KiB OTP regions. Keep the two SoC
+		 * configuration cells within them; the factory writes the
+		 * calibration records SiFli's boot code reads.
+		 */
+		otp {
+			compatible = "user-otp";
+
+			nvmem-layout {
+				compatible = "fixed-layout";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				hw-version@0 {
+					reg = <0x0 0x20>;
+				};
+
+				serial-number@20 {
+					reg = <0x20 0x20>;
+				};
+
+				pcba-serial-number@40 {
+					reg = <0x40 0x20>;
+				};
+
+				soc_config_user: soc-config-user@800 {
+					reg = <0x800 0x100>;
+				};
+
+				soc_config_cust: soc-config-cust@a00 {
+					reg = <0xa00 0x100>;
+				};
+			};
+		};
+	};
+};
+
+&usart1 {
+	pinctrl-0 = <&usart1_default>;
+	pinctrl-names = "default";
+	current-speed = <1000000>;
+	dmas = <&dmac1 0 SF32LB52_DMAC1_REQ_USART1_RX SF32LB52_DMA_PRIO_MEDIUM>;
+	dma-names = "rx";
+	status = "okay";
+};
+
+&pdm1 {
+	pinctrl-0 = <&pdm1_default>;
+	pinctrl-names = "default";
+	dmas = <&dmac1 4 SF32LB52_DMAC1_REQ_PDM1_L SF32LB52_DMA_PRIO_LOW>;
+	dma-names = "rx";
+	status = "okay";
+};
+
+/*
+ * The devkit has no on-board e-paper panel. These pins expose an optional
+ * SSD1681 module on SPI1 and the LCC headers for display bring-up.
+ */
+&spi1 {
+	pinctrl-0 = <&spi1_default>;
+	pinctrl-names = "default";
+	cs-gpios = <&gpio1 29 GPIO_ACTIVE_LOW>;
+	status = "okay";
+
+	display: display@0 {
+		compatible = "solomon,ssd1681";
+		reg = <0>;
+		spi-max-frequency = <4000000>;
+		dc-gpios = <&gpio1 30 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio1 25 GPIO_ACTIVE_LOW>;
+		busy-gpios = <&gpio1 38 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&usbc {
+	pinctrl-0 = <&usbc_default>;
+	pinctrl-names = "default";
+	dr_mode = "peripheral";
+	/* No charger/VBUS sense on the devkit; UDC connects on command. */
+	status = "okay";
+};
+
+// The system timer, which keeps running in deep sleep
+&lptim1 {
+	status = "okay";
+};
+
+&lptim1_timer {
+	status = "okay";
+};
+
+&mailbox1 {
+	status = "okay";
+};
+
+&mailbox2 {
+	status = "okay";
+};
+
+&lcpu {
+	status = "okay";
+};
+
+&pmuc {
+	clocks = <&xtal48m>, <&xtal32k>;
+	clock-names = "hxt48", "lxt32";
+	nvmem-cells = <&soc_config_user>, <&soc_config_cust>;
+	nvmem-cell-names = "soc-config-user", "soc-config-cust";
+};
+
+&wdt1 {
+	status = "okay";
+};

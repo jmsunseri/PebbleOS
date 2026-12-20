@@ -17,6 +17,8 @@
 #include <pebble/process_state/app_state/app_state.h>
 #include <pebble/ui/ui.h>
 
+#ifdef CONFIG_CHARGER
+
 typedef enum {
   ChargeStateWaitPlug = 0,
   ChargeStateWaitCharge,
@@ -177,3 +179,5 @@ const PebbleProcessMd *mfg_charge_app_get_info(void) {
 
   return (PebbleProcessMd *)&s_app_info;
 }
+
+#endif /* CONFIG_CHARGER */

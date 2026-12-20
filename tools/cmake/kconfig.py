@@ -152,6 +152,7 @@ def main():
             args.addon,
             core=board.core,
             variant=board.variant,
+            image_variant=args.variant,
         )
     except DtError as e:
         sys.exit(f"devicetree: {e}")
