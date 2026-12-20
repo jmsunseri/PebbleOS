@@ -13,5 +13,6 @@ pbl_library_sources_ifdef(CONFIG_DISPLAY_SF32LB57_LCDC_QSPI sf32lb/sf32lb57_lcdc
 pbl_library_sources_ifdef(CONFIG_DISPLAY_STM32_LTDC stm32/ltdc.c)
 pbl_library_sources_ifdef(CONFIG_DISPLAY_SHARP_MEMORY sharp_memory/sharp_memory.c)
 pbl_library_sources_ifdef(CONFIG_DISPLAY_SSD1681 ssd1681/ssd1681.c)
+pbl_library_sources_ifdef(CONFIG_DISPLAY_SSD1681_FAST_REFRESH ssd1681/ssd1681_fast.c)
 pbl_library_sources_ifdef(CONFIG_DISPLAY_SNOWY pebble/snowy.c)
 pbl_library_sources_ifdef(CONFIG_DISPLAY_SHELL shell.c)

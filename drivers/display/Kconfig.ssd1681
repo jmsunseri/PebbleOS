@@ -9,3 +9,42 @@ config DISPLAY_SSD1681
     select SPI
     help
       Support for the Solomon SSD1681 200x200 monochrome e-paper controller.
+
+config DISPLAY_SSD1681_FAST_REFRESH
+    bool "SSD1681 per-pixel fast refresh (experimental)"
+    default n
+    depends on DISPLAY_SSD1681
+    help
+      Build the InkBoy-style per-pixel fast refresh path: only changed pixels are
+      driven through the two RAM planes and a volatile one-frame LUT, with scan
+      pacing, HOLD endings and periodic full clean refreshes. Off at runtime until
+      enabled with pbl_display_ssd1681_set_fast_refresh(). Ghosting and panel
+      lifetime are not yet validated.
+
+config DISPLAY_SSD1681_FAST_PULSES
+    int "Pulses per changed pixel"
+    depends on DISPLAY_SSD1681_FAST_REFRESH
+    range 1 15
+    default 8
+    help
+      Number of drive scans a pixel receives when its target changes. Higher
+      values give stronger contrast and ghost removal, at the cost of longer
+      motion settling.
+
+config DISPLAY_SSD1681_FAST_SCAN_GAP_MS
+    int "Gap between drive scans, in milliseconds"
+    depends on DISPLAY_SSD1681_FAST_REFRESH
+    range 0 100
+    default 5
+    help
+      Delay between scan slots. A new frame replaces the pending delay, so new
+      content is driven at the next slot instead of waiting for stale frames.
+
+config DISPLAY_SSD1681_FAST_CLEAN_INTERVAL
+    int "Drive scans between full clean refreshes"
+    depends on DISPLAY_SSD1681_FAST_REFRESH
+    range 1 100000
+    default 2400
+    help
+      After this many fast drive scans, force one full clean refresh before
+      more fast scans. Bounds ghost accumulation and panel stress.

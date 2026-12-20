@@ -21,7 +21,7 @@ properties:
     maxItems: 1
 
   spi-max-frequency:
-    maximum: 10000000
+    maximum: 20000000
 
   dc-gpios:
     maxItems: 1
