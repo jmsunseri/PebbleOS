@@ -1,0 +1,65 @@
+// SPDX-FileCopyrightText: 2026 Industrial Bytes
+// SPDX-License-Identifier: Apache-2.0
+
+// The firmware partitions of the 16 MiB flash used by the SF32LB52-DevKit-Nano
+// R16N16, around the ptable and mfg-info partitions of the board.
+
+partition@10000 {
+	label = "bootloader";
+	reg = <0x10000 0x10000>;
+};
+
+partition@20000 {
+	label = "firmware-slot-0";
+	reg = <0x20000 0x180000>;
+};
+
+partition@1a0000 {
+	label = "firmware-slot-1";
+	reg = <0x1a0000 0x180000>;
+};
+
+partition@320000 {
+	label = "system-resources-bank-0";
+	reg = <0x320000 0x100000>;
+};
+
+partition@420000 {
+	label = "system-resources-bank-1";
+	reg = <0x420000 0x100000>;
+};
+
+partition@520000 {
+	label = "safe-firmware";
+	reg = <0x520000 0x90000>;
+};
+
+partition@5b0000 {
+	label = "filesystem";
+	reg = <0x5b0000 0xa20000>;
+};
+
+partition@fd0000 {
+	label = "debug-db";
+	reg = <0xfd0000 0x20000>;
+};
+
+partition@ffb000 {
+	label = "mfg-results";
+	reg = <0xffb000 0x1000>;
+};
+
+partition@ffc000 {
+	label = "mfg-battery-state";
+	reg = <0xffc000 0x1000>;
+};
+
+partition@ffd000 {
+	label = "tzinfo";
+	reg = <0xffd000 0x1000>;
+};
+
+partition@fff000 {
+	label = "shared-prf-storage";
+	reg = <0xfff000 0x1000>;
+};

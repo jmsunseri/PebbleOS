@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Industrial Bytes
+# SPDX-License-Identifier: Apache-2.0
+
+# The factory image is exposed over the native USB device wired to PA35/PA36
+# on the J2 header; USART1 on PA18/PA19 remains the fallback console for the
+# normal image and the onboard CH340N port.
+console_uart:
+  symbol: USB_CDC_ACM_UART(0)
+  include: pbl/usb/cdc_acm.h

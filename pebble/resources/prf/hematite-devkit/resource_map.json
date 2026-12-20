@@ -1,0 +1,15 @@
+{
+  "comments": "This file contains resource definitions for hematite-devkit PRF and common overrides",
+  "media": [
+    {
+      "name": "FONT_FALLBACK_INTERNAL",
+      "file": "common/base/pbf/GOTHIC_24.pbf"
+    },
+    {
+      "type": "font",
+      "name": "MINCHO_24_PAIR",
+      "file": "prf/base/ttf/sazanami-mincho.ttf",
+      "characterRegex": "[\u30da\u30a2\u30ea\u30f3\u30b0]"
+    }
+  ]
+}
