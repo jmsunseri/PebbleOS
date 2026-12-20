@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 Industrial Bytes
+# SPDX-License-Identifier: Apache-2.0
+
+if FLASH_SPI_NOR
+
+config FLASH_SPI_NOR_GD25Q256E
+    default y
+
+endif
+
+if HAPTICS
+
+# INEED LRA080620L35: 245 Hz, 1.0 Vrms rated, 1.05 Vrms overdrive maximum.
+config HAPTICS_CLICK_US
+    default 12250
+
+config HAPTICS_CLICK_AMPLITUDE
+    default 105
+
+config HAPTICS_THUD_US
+    default 40820
+
+config HAPTICS_THUD_AMPLITUDE
+    default 100
+
+endif
+
+# The controller senses VBUS through the charger.
+config CHARGER
+    default y if UDC

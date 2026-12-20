@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Industrial Bytes
+# SPDX-License-Identifier: Apache-2.0
+
+# The recovery firmware is flashed and logged over USB-C CDC ACM; USART1 on
+# PA18/PA19 remains the fallback console for the normal image.
+console_uart:
+  symbol: USB_CDC_ACM_UART(0)
+  include: pbl/usb/cdc_acm.h

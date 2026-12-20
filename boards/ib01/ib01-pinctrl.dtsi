@@ -1,0 +1,107 @@
+// SPDX-FileCopyrightText: 2026 Industrial Bytes
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+
+&pinctrl {
+	usbc_default: usbc-default-state {
+		dp-pins {
+			pins = "PA35";
+			function = "usb11_dp";
+		};
+
+		dm-pins {
+			pins = "PA36";
+			function = "usb11_dm";
+		};
+	};
+
+	usart1_default: usart1-default-state {
+		tx-pins {
+			pins = "PA19";
+			function = "usart1_txd";
+			input-enable;
+			drive-strength = <8>;
+		};
+
+		rx-pins {
+			pins = "PA18";
+			function = "usart1_rxd";
+			input-enable;
+			bias-pull-up;
+			drive-strength = <8>;
+		};
+	};
+
+	i2c1_default: i2c1-default-state {
+		scl-pins {
+			pins = "PA31";
+			function = "i2c1_scl";
+			input-enable;
+			drive-strength = <8>;
+		};
+
+		sda-pins {
+			pins = "PA30";
+			function = "i2c1_sda";
+			input-enable;
+			drive-strength = <8>;
+		};
+	};
+
+	i2c2_default: i2c2-default-state {
+		scl-pins {
+			pins = "PA32";
+			function = "i2c2_scl";
+			input-enable;
+			drive-strength = <8>;
+		};
+
+		sda-pins {
+			pins = "PA33";
+			function = "i2c2_sda";
+			input-enable;
+			drive-strength = <8>;
+		};
+	};
+
+	pdm1_default: pdm1-default-state {
+		clk-pins {
+			pins = "PA22";
+			function = "pdm1_clk";
+			input-enable;
+			drive-strength = <8>;
+		};
+
+		data-pins {
+			pins = "PA23";
+			function = "pdm1_data";
+			input-enable;
+			drive-strength = <8>;
+			bias-pull-down;
+		};
+	};
+
+	spi1_default: spi1-default-state {
+		mosi-pins {
+			pins = "PA24";
+			function = "spi1_dio";
+			input-enable;
+			drive-strength = <8>;
+		};
+
+		clk-pins {
+			pins = "PA28";
+			function = "spi1_clk";
+			input-enable;
+			drive-strength = <8>;
+		};
+	};
+
+	lptim2_default: lptim2-default-state {
+		out-pins {
+			pins = "PA08";
+			function = "lptim2_out";
+			input-enable;
+			drive-strength = <8>;
+		};
+	};
+};

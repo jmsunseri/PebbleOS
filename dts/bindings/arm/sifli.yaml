@@ -29,6 +29,10 @@ properties:
               - coredevices,getafix-dvt2
           - const: coredevices,getafix
           - const: sifli,sf32lb52j
+      - description: Industrial Bytes IB-01
+        items:
+          - const: industrialbytes,ib01
+          - const: sifli,sf32lb52j
       - description: SiFli SF32LB57x-DPI-HDK
         items:
           - const: sifli,sf32lb57-dpi-hdk
