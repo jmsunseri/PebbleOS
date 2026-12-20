@@ -24,3 +24,10 @@ pbl_unit_test(test_display_bridge
   DEFINES
     CONFIG_DEVICE_LOG_LEVEL=0
 )
+
+pbl_unit_test(test_ssd1681_fast
+  SOURCES
+    drivers/display/ssd1681/ssd1681_fast.c
+  DEFINES
+    CONFIG_DEVICE_LOG_LEVEL=0
+)
