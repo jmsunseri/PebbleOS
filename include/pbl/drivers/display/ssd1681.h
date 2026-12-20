@@ -83,7 +83,7 @@ extern const struct pbl_display_ops pbl_display_ssd1681_ops;
   static_assert((_rotation) == 0 || (_rotation) == 180, "rotation of 0 or 180 degrees");        \
   PBL_DISPLAY_STATE_DEFINE(sym);                                                                \
   static struct pbl_display_ssd1681_state sym##_ssd1681_state;                                  \
-  PBL_DEVICE_INSTANCE(sym, struct pbl_display_ssd1681, struct pbl_display, disp) {              \
+  PBL_DEVICE_INSTANCE(sym, struct pbl_display_ssd1681, struct pbl_display, disp) = {            \
     .disp = PBL_DISPLAY_INIT(sym, _name, &(_bus)->dev, &pbl_display_ssd1681_ops, SSD1681_WIDTH, \
                              SSD1681_HEIGHT, PBL_DISPLAY_FORMAT_MONO, (_rotation) == 180,       \
                              .max_update_rows = 0U),                                            \
