@@ -362,8 +362,11 @@ class header, as `SPEAKER`:
 A board gives each role it has a device in `boards/<board>/roles.yml`, and
 a revision changes them in `roles.<revision>.yml`, then a core in
 `roles.<core>.yml`, a board variant in `roles.<variant>.yml` and a board
-variant of a core in `roles.<core>_<variant>.yml`. A device is the label of
-a node, or a symbol for a device defined in C, with the header declaring it:
+variant of a core in `roles.<core>_<variant>.yml`. The firmware image variant
+(`--variant=normal|prf|mfg`) can override roles in `roles.<variant>.yml` too,
+after the board variant files, so e.g. a recovery image uses another console
+without changing the normal image. A device is the label of a node, or a
+symbol for a device defined in C, with the header declaring it:
 
 ```yaml
 console_uart: uart2
@@ -377,7 +380,8 @@ The add-ons of the board add theirs in their `roles.yml`; see
 [](#devicetree-addons). An application changes them in its `roles.yml`, then in
 `boards/<board>.roles.yml`, then `boards/<board>_<core>.roles.yml`,
 `boards/<board>_<variant>.roles.yml` and
-`boards/<board>_<core>_<variant>.roles.yml`: a role
+`boards/<board>_<core>_<variant>.roles.yml` (likewise for the firmware image
+variant): a role
 there replaces the board's, and `null` removes it. A class object of the node is taken, so a node implementing
 several classes, as a display with its backlight, can have several roles.
 

@@ -2078,15 +2078,24 @@ def qualifiers(core=None, variant=None):
 
 
 def role_files(
-    srcdir, board, revision, appdir=None, addons=(), core=None, variant=None
+    srcdir,
+    board,
+    revision,
+    appdir=None,
+    addons=(),
+    core=None,
+    variant=None,
+    image_variant=None,
 ):
-    """The roles files of the board, its revision, its core and variant, its add-ons and the
-    application, in the order they apply."""
+    """The roles files of the board, its revision, its core and variant, its firmware image
+    variant, its add-ons and the application, in the order they apply."""
     suffixes = qualifiers(core, variant)
+    image_suffixes = [q for q in qualifiers(core, image_variant) if q not in suffixes]
     paths = [Path(srcdir) / "boards" / board / ROLES_FILE]
     if revision:
         paths.append(Path(srcdir) / "boards" / board / f"roles.{revision}.yml")
     paths += [Path(srcdir) / "boards" / board / f"roles.{q}.yml" for q in suffixes]
+    paths += [Path(srcdir) / "boards" / board / f"roles.{q}.yml" for q in image_suffixes]
     paths += [addon_dir(srcdir, addon) / ROLES_FILE for addon in addons]
     if appdir is not None:
         paths += [
@@ -2094,7 +2103,8 @@ def role_files(
             Path(appdir) / "boards" / f"{board}.{ROLES_FILE}",
         ]
         paths += [
-            Path(appdir) / "boards" / f"{board}_{q}.{ROLES_FILE}" for q in suffixes
+            Path(appdir) / "boards" / f"{board}_{q}.{ROLES_FILE}"
+            for q in [*suffixes, *image_suffixes]
         ]
     return paths
 
@@ -2395,6 +2405,7 @@ def configure(
     addons=(),
     core=None,
     variant=None,
+    image_variant=None,
 ):
     """Prepare what Kconfig needs.
 
@@ -2441,7 +2452,9 @@ def configure(
         (outdir / "board.dtb").unlink(missing_ok=True)
     kconfig = outdir / "Kconfig.dt"
     write_if_changed(kconfig, kconfig_text(tree, kconfig_compatibles(specs)).encode())
-    paths = role_files(srcdir, board, revision, appdir, addons, core, variant)
+    paths = role_files(
+        srcdir, board, revision, appdir, addons, core, variant, image_variant
+    )
     deps += [str(path) for path in paths if path.exists()]
     roles = merge_roles(paths)
     write_if_changed(
