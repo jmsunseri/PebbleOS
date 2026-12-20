@@ -90,7 +90,9 @@ typedef enum {
 #ifdef CONFIG_SPEAKER
   ComponentAudio,
 #endif
+#ifdef CONFIG_ALS
   ComponentALS,
+#endif
   ComponentVibe,
   NumComponents,
 } ComponentState;
@@ -401,6 +403,7 @@ static void prv_run_component_display(AppData *data) {
       }
       break;
 #endif
+#ifdef CONFIG_ALS
     case ComponentALS: {
       uint32_t level = 0U;
       (void)pbl_als_read(ALS, &level);
@@ -408,6 +411,7 @@ static void prv_run_component_display(AppData *data) {
       snprintf(comp_detail, sizeof(comp_detail), "Level: %" PRIu32, level);
       break;
     }
+#endif
     case ComponentVibe: {
       // Only pulse once at the start of the vibe phase
       if (data->component_elapsed_sec <= 1) {

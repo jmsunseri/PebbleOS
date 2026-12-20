@@ -61,7 +61,9 @@ static const MfgTestMenuEntry s_all_entries[] = {
 #elifdef CONFIG_BOARD_GETAFIX
   {"Microphone", MfgTestId_Mic, mfg_mic_getafix_app_get_info, SF | FI},
 #endif
+#ifdef CONFIG_ALS
   {"ALS", MfgTestId_ALS, mfg_als_app_get_info, SF | FI},
+#endif
   {"Vibration", MfgTestId_Vibration, mfg_vibration_app_get_info, SF | FI},
 #ifdef CONFIG_MFG_HRM_CTR_LEAKAGE
   {"HRM CTR/L", MfgTestId_HrmCtrLeakage, mfg_hrm_ctr_leakage_obelix_app_get_info, SF | FI},
